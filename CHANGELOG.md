@@ -7,6 +7,19 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.8.0 - 2026-12-27
+
+### Changed
+
+- Share-card image is now a single bird's-eye view instead of a plan
+  view plus elevation profile: the route is lifted by its elevation
+  into a ribbon (oblique projection, auto-rotated so the route flows
+  left to right), colored by gradient, with a ground footprint,
+  start / goal / highest-point markers, sharp and hairpin corner
+  rings, and a north arrow. The corners and the ups and downs show in
+  one picture; the height exaggeration factor is printed on the card.
+  Applies to both the browser viewer PNG and the CLI SVG.
+
 ## v1.7.0 - 2026-12-27
 
 ### Changed
