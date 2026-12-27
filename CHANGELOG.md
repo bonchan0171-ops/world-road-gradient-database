@@ -7,7 +7,7 @@ This project follows Semantic Versioning.
 
 ---
 
-## Unreleased
+## v1.4.0 - 2026-12-27
 
 ### Added
 
