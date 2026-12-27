@@ -32,8 +32,9 @@ small { color: #555; }
 <p>Drop a GPX file to see its gradient-colored route, elevation profile,
 climbs, and corners (for motorcycle riders: how many corners, hairpins,
 and how winding the road is). You can also download a share-card image
-(PNG) of the result — a plan view of the route colored by gradient,
-with the elevation profile — to post on social media. Everything runs in your browser; the file
+(PNG) of the result — a bird's-eye view of the route lifted by its
+elevation and colored by gradient, so the corners and the ups and
+downs show in one picture — to post on social media. Everything runs in your browser; the file
 is not uploaded.
 Elevation comes from the GPX file when present, otherwise from the
 <a href="https://open-meteo.com/en/docs/elevation-api">Open-Meteo Elevation API</a>
@@ -311,7 +312,8 @@ function drawProfile(cumulative, elevations, gradients) {
 
 // 解析結果を1200×630のシェアカードPNGにしてダウンロードする。
 // Python版 wrgd.visualization.share_card と同じ要素・言い回し・配置。
-// 主役は真上から見たルートの平面図で、線の色は勾配（坂のキツさ）。
+// 主役は斜め上から見た鳥瞰図で、標高で持ち上げたリボンの壁として
+// 描き、コーナーのクネクネと高低差を1枚で見せる。線・壁の色は勾配。
 // 地図タイルは含めない。
 function downloadShareCard() {
   if (!shareData) return;
@@ -348,71 +350,156 @@ function downloadShareCard() {
     ctx.fillText(label + "の峠を制覇！", 970, 91);
     ctx.textAlign = "left";
   }
-  // 平面図（真上から見たルートの軌跡）。経度は平均緯度のコサインで
-  // 縮め、縦横比を保ってパネルに収める。北が上。
-  const plan = { x: 40, y: 160, w: 730, h: 260 };
-  const side = { x: 790, y: 160, w: 370, h: 260 };
+  // 鳥瞰図（斜め上から見たルートのリボン）。主方向を横軸に回転させ、
+  // 奥行きを圧縮し、標高で持ち上げる斜投影。Python版と同じ計算。
+  const panel = { x: 40, y: 160, w: 1120, h: 252 };
   ctx.fillStyle = "#1a3444";
   ctx.beginPath();
-  ctx.roundRect(plan.x, plan.y, plan.w, plan.h, 16);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.roundRect(side.x, side.y, side.w, side.h, 16);
+  ctx.roundRect(panel.x, panel.y, panel.w, panel.h, 16);
   ctx.fill();
   ctx.fillStyle = "#b8cdd8";
   ctx.font = font(24);
-  ctx.fillText("上から見た道の形", plan.x + 24, plan.y + 36);
-  ctx.textAlign = "right";
-  ctx.fillText("N ↑", plan.x + plan.w - 24, plan.y + 36);
-  ctx.textAlign = "left";
+  ctx.fillText("斜め上から見た道の形", panel.x + 24, panel.y + 36);
   const meanLat = d.points.reduce((sum, p) => sum + p.lat, 0) / d.points.length;
-  const lonScale = Math.cos(meanLat * Math.PI / 180);
-  const xs = d.points.map((p) => p.lon * lonScale);
-  const ys = d.points.map((p) => p.lat);
-  const minX = Math.min(...xs), maxX = Math.max(...xs);
-  const minY = Math.min(...ys), maxY = Math.max(...ys);
-  const spanX = (maxX - minX) || 1e-9, spanY = (maxY - minY) || 1e-9;
-  const innerW = plan.w - 72, innerH = plan.h - 66;
-  const scale = Math.min(innerW / spanX, innerH / spanY);
-  const offsetX = plan.x + 36 + (innerW - spanX * scale) / 2;
-  const offsetY = plan.y + 42 + (innerH - spanY * scale) / 2;
-  const project = (lat, lon) => [
-    offsetX + (lon * lonScale - minX) * scale,
-    offsetY + (maxY - lat) * scale,
-  ];
-  const planPoints = d.points.map((p) => project(p.lat, p.lon));
-  // 点が多い記録でも描画が重くならないよう間引く。
-  const stride = Math.max(1, Math.ceil(planPoints.length / 1500));
-  const indexes = [];
-  for (let i = 0; i < planPoints.length; i += stride) indexes.push(i);
-  if (indexes[indexes.length - 1] !== planPoints.length - 1) {
-    indexes.push(planPoints.length - 1);
+  const meanLon = d.points.reduce((sum, p) => sum + p.lon, 0) / d.points.length;
+  const lonMeters = 111320 * Math.cos(meanLat * Math.PI / 180);
+  const east = d.points.map((p) => (p.lon - meanLon) * lonMeters);
+  const north = d.points.map((p) => (p.lat - meanLat) * 111320);
+  const count = d.points.length;
+  const covXX = east.reduce((sum, x) => sum + x * x, 0) / count;
+  const covYY = north.reduce((sum, y) => sum + y * y, 0) / count;
+  const covXY = east.reduce((sum, x, i) => sum + x * north[i], 0) / count;
+  const angle = 0.5 * Math.atan2(2 * covXY, covXX - covYY);
+  let cos = Math.cos(angle), sin = Math.sin(angle);
+  let us = east.map((x, i) => x * cos + north[i] * sin);
+  let vs = east.map((x, i) => -x * sin + north[i] * cos);
+  if (us[0] > us[us.length - 1]) {
+    cos = -cos; sin = -sin;
+    us = us.map((u) => -u);
+    vs = vs.map((v) => -v);
   }
+  const minElevation = Math.min(...d.elevations);
+  const spanU = (Math.max(...us) - Math.min(...us)) || 1;
+  const spanV = Math.max(...vs) - Math.min(...vs);
+  const spanZ = Math.max(...d.elevations) - minElevation;
+  const innerW = panel.w - 72, innerH = panel.h - 68;
+  const squash = 0.45;
+  // 高さの強調倍率: 鳥瞰図の縦横比がパネルに合うよう決める。
+  const exaggeration = spanZ > 0 ?
+    Math.min(Math.max((spanU * innerH / innerW - squash * spanV) / spanZ, 1), 12) : 1;
+  const raw = (u, v, elevation) =>
+    [u, -squash * v - (elevation - minElevation) * exaggeration];
+  const rawTop = us.map((u, i) => raw(u, vs[i], d.elevations[i]));
+  const rawGround = us.map((u, i) => raw(u, vs[i], minElevation));
+  const allRaw = rawTop.concat(rawGround);
+  const minRawX = Math.min(...allRaw.map((p) => p[0]));
+  const maxRawX = Math.max(...allRaw.map((p) => p[0]));
+  const minRawY = Math.min(...allRaw.map((p) => p[1]));
+  const maxRawY = Math.max(...allRaw.map((p) => p[1]));
+  const scale = Math.min(innerW / ((maxRawX - minRawX) || 1),
+    innerH / ((maxRawY - minRawY) || 1));
+  const offsetX = panel.x + 36 + (innerW - (maxRawX - minRawX) * scale) / 2;
+  const offsetY = panel.y + 52 + (innerH - (maxRawY - minRawY) * scale) / 2;
+  const toPanel = (p) => [
+    offsetX + (p[0] - minRawX) * scale,
+    offsetY + (p[1] - minRawY) * scale,
+  ];
+  const topPoints = rawTop.map(toPanel);
+  const groundPoints = rawGround.map(toPanel);
+  // 北向きの矢印（回転後の向きに合わせる）。
+  const northLen = Math.hypot(sin, -squash * cos) || 1;
+  const northDx = sin / northLen, northDy = -squash * cos / northLen;
+  const arrowX = panel.x + panel.w - 64, arrowY = panel.y + 40;
+  ctx.strokeStyle = "#b8cdd8";
+  ctx.lineWidth = 3;
   ctx.lineCap = "round";
-  for (const [lineWidth, casing] of [[12, true], [7, false]]) {
-    ctx.lineWidth = lineWidth;
-    for (let k = 0; k + 1 < indexes.length; k++) {
-      const a = indexes[k], b = indexes[k + 1];
-      ctx.strokeStyle = casing ? "rgba(255,255,255,0.18)" :
-        gradientColor(d.gradients[a]);
-      ctx.beginPath();
-      ctx.moveTo(planPoints[a][0], planPoints[a][1]);
-      ctx.lineTo(planPoints[b][0], planPoints[b][1]);
-      ctx.stroke();
-    }
+  ctx.beginPath();
+  ctx.moveTo(arrowX, arrowY);
+  ctx.lineTo(arrowX + northDx * 26, arrowY + northDy * 26);
+  ctx.stroke();
+  ctx.fillStyle = "#b8cdd8";
+  ctx.font = font(22);
+  ctx.textAlign = "center";
+  ctx.fillText("N", arrowX + northDx * 38, arrowY + northDy * 38 + 7);
+  ctx.textAlign = "left";
+  // 点が多い記録でも描画が重くならないよう間引く。
+  const stride = Math.max(1, Math.ceil(topPoints.length / 1500));
+  const indexes = [];
+  for (let i = 0; i < topPoints.length; i += stride) indexes.push(i);
+  if (indexes[indexes.length - 1] !== topPoints.length - 1) {
+    indexes.push(topPoints.length - 1);
+  }
+  // 地面への足跡（真下の軌跡）を薄く描く。
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.lineWidth = 4;
+  for (let k = 0; k + 1 < indexes.length; k++) {
+    const a = indexes[k], b = indexes[k + 1];
+    ctx.beginPath();
+    ctx.moveTo(groundPoints[a][0], groundPoints[a][1]);
+    ctx.lineTo(groundPoints[b][0], groundPoints[b][1]);
+    ctx.stroke();
+  }
+  // 奥の区間から手前へ、壁（半透明）と上端の勾配色の線を描く。
+  const segments = [];
+  for (let k = 0; k + 1 < indexes.length; k++) {
+    segments.push([indexes[k], indexes[k + 1]]);
+  }
+  segments.sort((p, q) => -((vs[p[0]] + vs[p[1]]) - (vs[q[0]] + vs[q[1]])));
+  for (const [a, b] of segments) {
+    const color = gradientColor(d.gradients[a]);
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.moveTo(topPoints[a][0], topPoints[a][1]);
+    ctx.lineTo(topPoints[b][0], topPoints[b][1]);
+    ctx.lineTo(groundPoints[b][0], groundPoints[b][1]);
+    ctx.lineTo(groundPoints[a][0], groundPoints[a][1]);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = "rgba(255,255,255,0.18)";
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(topPoints[a][0], topPoints[a][1]);
+    ctx.lineTo(topPoints[b][0], topPoints[b][1]);
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(topPoints[a][0], topPoints[a][1]);
+    ctx.lineTo(topPoints[b][0], topPoints[b][1]);
+    ctx.stroke();
   }
   // 急カーブ・ヘアピンの場所にリングを付ける（地図表示と同じ色）。
   for (const corner of d.corners) {
     if (corner.category !== "sharp" && corner.category !== "hairpin") continue;
-    const [cx, cy] = project(corner.lat, corner.lon);
+    let nearest = 0;
+    let bestDistance = Infinity;
+    d.points.forEach((p, i) => {
+      const distance = (p.lat - corner.lat) ** 2 + (p.lon - corner.lon) ** 2;
+      if (distance < bestDistance) { bestDistance = distance; nearest = i; }
+    });
+    const e = (corner.lon - meanLon) * lonMeters;
+    const n = (corner.lat - meanLat) * 111320;
+    const [cx, cy] = toPanel(raw(e * cos + n * sin, -e * sin + n * cos,
+      d.elevations[nearest]));
     ctx.strokeStyle = corner.category === "hairpin" ? "#d62728" : "#ff7f0e";
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(cx, cy, corner.category === "hairpin" ? 9 : 7, 0, Math.PI * 2);
     ctx.stroke();
   }
-  const marker = (point, label, fill) => {
-    const [mx, my] = point;
+  const marker = (index, label, fill) => {
+    const [mx, my] = topPoints[index];
+    const [gx, gy] = groundPoints[index];
+    ctx.strokeStyle = "rgba(255,255,255,0.45)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(mx, my);
+    ctx.lineTo(gx, gy);
+    ctx.stroke();
+    ctx.setLineDash([]);
     ctx.fillStyle = fill;
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 3;
@@ -420,9 +507,10 @@ function downloadShareCard() {
     ctx.arc(mx, my, 10, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    const anchorEnd = mx > plan.x + plan.w - 170;
+    const anchorEnd = mx > panel.x + panel.w - 230;
     const labelX = anchorEnd ? mx - 14 : mx + 14;
-    const labelY = Math.min(Math.max(my + 8, plan.y + 34), plan.y + plan.h - 14);
+    const labelY = Math.min(Math.max(my + 8, panel.y + 34),
+      panel.y + panel.h - 14);
     ctx.font = font(24, true);
     ctx.textAlign = anchorEnd ? "right" : "left";
     ctx.strokeStyle = "#10222e";
@@ -434,78 +522,37 @@ function downloadShareCard() {
     ctx.textAlign = "left";
   };
   const highestIndex = d.elevations.indexOf(Math.max(...d.elevations));
-  marker(planPoints[0], "スタート", "#2ca02c");
-  marker(planPoints[planPoints.length - 1], "ゴール", "#ffffff");
-  marker(planPoints[highestIndex],
+  marker(0, "スタート", "#2ca02c");
+  marker(topPoints.length - 1, "ゴール", "#ffffff");
+  marker(highestIndex,
     "一番高い所 " + Math.round(d.elevations[highestIndex]) + " m", "#ffb454");
-  // 縮尺バー（きりのよい長さ）。
-  const metersPerPixel = 111320 / scale;
-  let scaleMeters = 100;
-  for (const meters of [10000, 5000, 2000, 1000, 500, 200, 100]) {
-    if (meters / metersPerPixel <= 150) { scaleMeters = meters; break; }
-  }
-  const scaleLength = scaleMeters / metersPerPixel;
-  const scaleY = plan.y + plan.h - 24;
-  ctx.strokeStyle = "#b8cdd8";
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(plan.x + 24, scaleY);
-  ctx.lineTo(plan.x + 24 + scaleLength, scaleY);
-  ctx.stroke();
+  // 線の色の凡例と高さの強調の注記（パネル下の1行）。
   ctx.fillStyle = "#b8cdd8";
-  ctx.font = font(20);
-  ctx.textAlign = "center";
-  ctx.fillText(scaleMeters >= 1000 ? (scaleMeters / 1000) + " km" :
-    scaleMeters + " m", plan.x + 24 + scaleLength / 2, scaleY - 10);
-  ctx.textAlign = "left";
-  // 小さな標高プロファイル（勾配で色分けした線＋塗りつぶし）。
-  ctx.fillStyle = "#b8cdd8";
-  ctx.font = font(24);
-  ctx.fillText("高さの変化（横から見た図）", side.x + 28, side.y + 36);
-  const left = side.x + 28, top = side.y + 52;
-  const width = side.w - 56, height = 92;
-  const total = d.cumulative[d.cumulative.length - 1] || 1;
-  let low = Math.min(...d.elevations), high = Math.max(...d.elevations);
-  const pad = Math.max(10, (high - low) * 0.1);
-  low -= pad; high += pad;
-  const X = (i) => left + d.cumulative[i] / total * width;
-  const Y = (i) => top + height - (d.elevations[i] - low) / (high - low) * height;
-  ctx.beginPath();
-  ctx.moveTo(left, top + height);
-  d.elevations.forEach((_, i) => ctx.lineTo(X(i), Y(i)));
-  ctx.lineTo(left + width, top + height);
-  ctx.closePath();
-  ctx.fillStyle = "rgba(46, 196, 182, 0.25)";
-  ctx.fill();
-  ctx.lineWidth = 3;
-  for (let i = 0; i < d.gradients.length; i++) {
-    ctx.strokeStyle = gradientColor(d.gradients[i]);
-    ctx.beginPath();
-    ctx.moveTo(X(i), Y(i));
-    ctx.lineTo(X(i + 1), Y(i + 1));
-    ctx.stroke();
-  }
-  // 線の色の凡例。
-  ctx.fillStyle = "#b8cdd8";
-  ctx.font = font(24);
-  ctx.fillText("線の色＝坂のキツさ", side.x + 28, side.y + 186);
+  ctx.font = font(23);
+  ctx.fillText("線の色＝坂のキツさ", 60, 442);
   const legend = [
     ["#2ca02c", "ゆるやか"], ["#e6c200", "そこそこ"],
     ["#ff7f0e", "きつい"], ["#d62728", "とてもきつい"],
   ];
   legend.forEach(([color, label], i) => {
-    const x = side.x + 28 + (i % 2) * 178;
-    const y = side.y + 214 + Math.floor(i / 2) * 34;
+    const x = 290 + i * 150;
     ctx.strokeStyle = color;
     ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.moveTo(x, y - 8);
-    ctx.lineTo(x + 34, y - 8);
+    ctx.moveTo(x, 434);
+    ctx.lineTo(x + 34, 434);
     ctx.stroke();
     ctx.fillStyle = "#ffffff";
     ctx.font = font(22);
-    ctx.fillText(label, x + 44, y);
+    ctx.fillText(label, x + 44, 442);
   });
+  if (exaggeration >= 1.5) {
+    ctx.fillStyle = "#b8cdd8";
+    ctx.font = font(20);
+    ctx.textAlign = "right";
+    ctx.fillText("高さは約" + Math.round(exaggeration) + "倍に強調", 1140, 442);
+    ctx.textAlign = "left";
+  }
   const hairpins = d.corners.filter((c) => c.category === "hairpin").length;
   const stats = [
     ["距離", d.totalKm.toFixed(1) + " km"],
@@ -519,20 +566,20 @@ function downloadShareCard() {
     const x = 60 + i * 182;
     ctx.fillStyle = "#b8cdd8";
     ctx.font = font(23);
-    ctx.fillText(label, x, 478);
+    ctx.fillText(label, x, 494);
     ctx.fillStyle = "#ffffff";
     ctx.font = font(46, true);
-    ctx.fillText(value, x, 528);
+    ctx.fillText(value, x, 544);
   });
   ctx.fillStyle = "#ffb454";
   ctx.font = font(26, true);
-  ctx.fillText("WRGD", 60, 592);
+  ctx.fillText("WRGD", 60, 600);
   ctx.fillStyle = "#b8cdd8";
   ctx.font = font(22);
   ctx.textAlign = "right";
   ctx.fillText(
     "https://bonchan0171-ops.github.io/world-road-gradient-database/viewer/",
-    1140, 592);
+    1140, 600);
   ctx.textAlign = "left";
   canvas.toBlob((blob) => {
     const link = document.createElement("a");

@@ -84,7 +84,7 @@ WRGD currently supports:
 - Corner detection for motorcycle riders (corner count, hairpins,
   left/right, winding corners per km; category is an estimate)
 - Share-card image of your result (distance, ascent, corners, hairpins,
-  climb badge, elevation profile) to post on social media
+  climb badge, bird's-eye view of the route) to post on social media
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30)
 - Browser GPX gradient viewer (no install, drag & drop)
 - DEM (GeoTIFF) loading
@@ -147,9 +147,11 @@ viewer shows the same corner summary and marks sharp and hairpin
 corners on the map.
 
 Want to show off the ride? Make a share card: one picture whose hero is
-the plan view of the route — the winding shape seen from above, colored
-by how steep each part is, with start, goal, and highest-point markers —
-plus a small elevation profile, a plain-language color legend, the
+a bird's-eye view of the route — the winding shape lifted by its
+elevation into a ribbon, colored by how steep each part is, with start,
+goal, and highest-point markers — so the corners and the ups and downs
+show in a single image (the height is exaggerated a little, and the
+card says by how much). Plus a plain-language color legend, the
 distance, how high you climbed, the steepest gradient, corner and
 hairpin counts, and a badge for the climb category you conquered.
 Ready to post on X or anywhere else. The browser
