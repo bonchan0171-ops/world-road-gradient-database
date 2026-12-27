@@ -2,6 +2,7 @@
 WRGD data models.
 """
 
+from .climb import Climb
 from .coordinate import Coordinate
 from .difficulty import DifficultyLevel
 from .network_edge import NetworkEdge
@@ -13,6 +14,7 @@ from .road_network_topology_summary import RoadNetworkTopologySummary
 from .road_statistics import RoadStatistics
 
 __all__ = [
+    "Climb",
     "Coordinate",
     "DifficultyLevel",
     "NetworkEdge",

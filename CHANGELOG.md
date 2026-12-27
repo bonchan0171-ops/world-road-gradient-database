@@ -7,6 +7,18 @@ This project follows Semantic Versioning.
 
 ---
 
+## Unreleased
+
+### Added
+
+- Climb detection (`wrgd.analysis.detect_climbs`) with Tour de France-style
+  categories (HC / Cat 1-4, estimate), shown by `analyze` and `demo`
+- `--dem auto`: automatic Copernicus DEM GLO-30 tile download with cache
+  (`--dem-cache`, default `~/.cache/wrgd/dem`)
+- Browser GPX gradient viewer at `docs/viewer/` (drag & drop, elevation
+  profile, climb list; Open-Meteo Elevation API fallback)
+
+
 ## v1.3.0 - 2026-12-27
 
 ### Fixed

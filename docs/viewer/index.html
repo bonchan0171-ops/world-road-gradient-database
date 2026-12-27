@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>WRGD GPX Gradient Viewer</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+body { font-family: sans-serif; margin: 0; color: #222; }
+header { padding: 16px 20px 0; max-width: 1000px; margin: 0 auto; }
+main { padding: 0 20px 40px; max-width: 1000px; margin: 0 auto; }
+#drop { border: 2px dashed #1f77b4; border-radius: 12px; padding: 36px 16px;
+  text-align: center; color: #1f77b4; cursor: pointer; margin: 16px 0; }
+#drop.over { background: #eaf3fb; }
+#map { height: 420px; border-radius: 12px; display: none; }
+#profile { width: 100%; display: none; margin-top: 16px; }
+#stats { display: none; margin-top: 16px; line-height: 1.7; }
+#error { color: #b00020; white-space: pre-wrap; }
+.legend span { display: inline-block; width: 18px; height: 8px; margin: 0 6px 0 14px; }
+table { border-collapse: collapse; margin-top: 8px; }
+th, td { border: 1px solid #ccc; padding: 4px 10px; text-align: right; }
+th { background: #f6f8fa; }
+small { color: #555; }
+</style>
+</head>
+<body>
+<header>
+<h1>WRGD GPX Gradient Viewer</h1>
+<p>Drop a GPX file to see its gradient-colored route, elevation profile,
+and climbs. Everything runs in your browser; the file is not uploaded.
+Elevation comes from the GPX file when present, otherwise from the
+<a href="https://open-meteo.com/en/docs/elevation-api">Open-Meteo Elevation API</a>
+(Copernicus DEM GLO-90).</p>
+</header>
+<main>
+<div id="drop">Drop a .gpx file here, or click to choose one</div>
+<input type="file" id="file" accept=".gpx" hidden/>
+<p id="status"></p>
+<p id="error"></p>
+<div id="map"></div>
+<p class="legend" id="legend" style="display:none">Gradient:
+<span style="background:#2ca02c"></span>&lt;3%
+<span style="background:#e6c200"></span>3–6%
+<span style="background:#ff7f0e"></span>6–9%
+<span style="background:#d62728"></span>&ge;9%</p>
+<svg id="profile" viewBox="0 0 1000 300" role="img"
+  aria-label="Elevation profile"></svg>
+<div id="stats"></div>
+<p><small>Climb categories are estimates (score = length km × average
+gradient %; HC &ge;100, Cat 1 &ge;60, Cat 2 &ge;40, Cat 3 &ge;20,
+Cat 4 &ge;10), the same method as the
+<a href="https://github.com/bonchan0171-ops/world-road-gradient-database">WRGD Python library</a>.
+Map data © OpenStreetMap contributors.</small></p>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+const drop = document.getElementById("drop");
+const fileInput = document.getElementById("file");
+const statusEl = document.getElementById("status");
+const errorEl = document.getElementById("error");
+let map = null;
+let routeLayer = null;
+
+drop.addEventListener("click", () => fileInput.click());
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => {
+  e.preventDefault(); drop.classList.remove("over");
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener("change", () => {
+  if (fileInput.files.length) handleFile(fileInput.files[0]);
+});
+
+function haversine(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 +
+    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function gradientColor(gradient) {
+  const a = Math.abs(gradient);
+  return a < 3 ? "#2ca02c" : a < 6 ? "#e6c200" : a < 9 ? "#ff7f0e" : "#d62728";
+}
+
+function parseGpx(text) {
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  if (doc.querySelector("parsererror")) throw new Error("Could not parse GPX (invalid XML).");
+  let nodes = doc.getElementsByTagName("trkpt");
+  if (!nodes.length) nodes = doc.getElementsByTagName("rtept");
+  if (!nodes.length) nodes = doc.getElementsByTagName("wpt");
+  const points = [];
+  for (const node of nodes) {
+    const lat = parseFloat(node.getAttribute("lat"));
+    const lon = parseFloat(node.getAttribute("lon"));
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const eleNode = node.getElementsByTagName("ele")[0];
+    const ele = eleNode ? parseFloat(eleNode.textContent) : NaN;
+    points.push({ lat, lon, ele: Number.isFinite(ele) ? ele : null });
+  }
+  if (points.length < 2) throw new Error("No track points found in this GPX file.");
+  return points;
+}
+
+async function fetchElevations(points) {
+  const elevations = [];
+  for (let i = 0; i < points.length; i += 100) {
+    const batch = points.slice(i, i + 100);
+    const url = "https://api.open-meteo.com/v1/elevation?latitude=" +
+      batch.map((p) => p.lat.toFixed(5)).join(",") +
+      "&longitude=" + batch.map((p) => p.lon.toFixed(5)).join(",");
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Elevation API failed (HTTP " + response.status + ").");
+    const data = await response.json();
+    if (!Array.isArray(data.elevation)) throw new Error("Elevation API returned no data.");
+    elevations.push(...data.elevation);
+  }
+  return elevations;
+}
+
+// Python版 wrgd.analysis.detect_climbs と同じしきい値・スコア式。
+function detectClimbs(cumulative, elevations, gradients) {
+  const upRuns = [];
+  let i = 0;
+  while (i < elevations.length - 1) {
+    if (elevations[i + 1] > elevations[i]) {
+      const start = i;
+      while (i < elevations.length - 1 && elevations[i + 1] > elevations[i]) i++;
+      upRuns.push([start, i]);
+    } else i++;
+  }
+  const merged = [];
+  for (const [start, end] of upRuns) {
+    if (merged.length) {
+      const prev = merged[merged.length - 1];
+      const gapDistance = cumulative[start] - cumulative[prev[1]];
+      const gapDescent = elevations[prev[1]] - elevations[start];
+      if (gapDistance <= 1000 && gapDescent <= 30) { prev[1] = end; continue; }
+    }
+    merged.push([start, end]);
+  }
+  const climbs = [];
+  for (const [start, end] of merged) {
+    const distance = cumulative[end] - cumulative[start];
+    const gain = elevations[end] - elevations[start];
+    if (distance < 500 || gain < 50) continue;
+    const avg = gain / distance * 100;
+    if (avg < 3) continue;
+    const score = distance / 1000 * avg;
+    const category = score >= 100 ? "HC" : score >= 60 ? "Cat 1" :
+      score >= 40 ? "Cat 2" : score >= 20 ? "Cat 3" :
+      score >= 10 ? "Cat 4" : "uncategorized";
+    climbs.push({
+      startKm: cumulative[start] / 1000, distanceKm: distance / 1000,
+      gain, avg, max: Math.max(...gradients.slice(start, end)), category,
+    });
+  }
+  return climbs;
+}
+
+function drawProfile(cumulative, elevations, gradients) {
+  const svg = document.getElementById("profile");
+  const W = 1000, H = 300, ml = 60, mr = 20, mt = 20, mb = 40;
+  const xmax = cumulative[cumulative.length - 1];
+  let ymin = Math.min(...elevations), ymax = Math.max(...elevations);
+  const pad = Math.max(10, (ymax - ymin) * 0.1); ymin -= pad; ymax += pad;
+  const X = (v) => ml + v / xmax * (W - ml - mr);
+  const Y = (v) => H - mb - (v - ymin) / (ymax - ymin) * (H - mt - mb);
+  const NS = "http://www.w3.org/2000/svg";
+  svg.textContent = "";
+  const add = (tag, attrs, text) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    if (text !== undefined) el.textContent = text;
+    svg.appendChild(el);
+    return el;
+  };
+  for (let i = 0; i <= 4; i++) {
+    const yv = ymin + (ymax - ymin) * i / 4;
+    add("line", { x1: ml, y1: Y(yv), x2: W - mr, y2: Y(yv), stroke: "#ddd" });
+    add("text", { x: ml - 6, y: Y(yv) + 4, "text-anchor": "end", "font-size": 13, fill: "#555" },
+      Math.round(yv));
+    const xv = xmax * i / 4;
+    add("text", { x: X(xv), y: H - mb + 20, "text-anchor": "middle", "font-size": 13, fill: "#555" },
+      (xv / 1000).toFixed(1));
+  }
+  add("text", { x: W / 2, y: H - 4, "text-anchor": "middle", "font-size": 14, fill: "#333" },
+    "Distance (km)");
+  add("text", { x: 16, y: H / 2, "text-anchor": "middle", "font-size": 14, fill: "#333",
+    transform: "rotate(-90 16 " + H / 2 + ")" }, "Elevation (m)");
+  for (let i = 0; i < elevations.length - 1; i++) {
+    add("line", {
+      x1: X(cumulative[i]), y1: Y(elevations[i]),
+      x2: X(cumulative[i + 1]), y2: Y(elevations[i + 1]),
+      stroke: gradientColor(gradients[i]), "stroke-width": 2.5,
+    });
+  }
+  svg.style.display = "block";
+}
+
+async function handleFile(file) {
+  errorEl.textContent = "";
+  statusEl.textContent = "Reading " + file.name + " …";
+  try {
+    const points = parseGpx(await file.text());
+    const withEle = points.filter((p) => p.ele !== null).length;
+    let source = "GPX elevation";
+    if (withEle < points.length * 0.8) {
+      statusEl.textContent = "Fetching elevation from Open-Meteo …";
+      const elevations = await fetchElevations(points);
+      points.forEach((p, i) => { p.ele = elevations[i]; });
+      source = "Open-Meteo Elevation API (Copernicus DEM GLO-90)";
+    } else {
+      // 欠けた標高は直前の値で埋める。
+      let last = points.find((p) => p.ele !== null).ele;
+      points.forEach((p) => { if (p.ele === null) p.ele = last; else last = p.ele; });
+    }
+    render(file.name, points, source);
+    statusEl.textContent = "";
+  } catch (error) {
+    statusEl.textContent = "";
+    errorEl.textContent = String(error.message || error);
+  }
+}
+
+function render(name, points, source) {
+  const cumulative = [0];
+  const gradients = [];
+  let ascent = 0, descent = 0;
+  for (let i = 1; i < points.length; i++) {
+    const d = haversine(points[i - 1], points[i]);
+    cumulative.push(cumulative[i - 1] + d);
+    const diff = points[i].ele - points[i - 1].ele;
+    gradients.push(d > 0 ? diff / d * 100 : 0);
+    if (diff > 0) ascent += diff; else descent -= diff;
+  }
+  const elevations = points.map((p) => p.ele);
+  const totalKm = cumulative[cumulative.length - 1] / 1000;
+
+  const mapEl = document.getElementById("map");
+  mapEl.style.display = "block";
+  document.getElementById("legend").style.display = "block";
+  if (!map) {
+    map = L.map("map");
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "© OpenStreetMap contributors", maxZoom: 19,
+    }).addTo(map);
+  }
+  if (routeLayer) routeLayer.remove();
+  routeLayer = L.layerGroup();
+  for (let i = 1; i < points.length; i++) {
+    L.polyline([[points[i - 1].lat, points[i - 1].lon], [points[i].lat, points[i].lon]],
+      { color: gradientColor(gradients[i - 1]), weight: 4 }).addTo(routeLayer);
+  }
+  routeLayer.addTo(map);
+  map.fitBounds(L.latLngBounds(points.map((p) => [p.lat, p.lon])));
+  setTimeout(() => map.invalidateSize(), 0);
+
+  drawProfile(cumulative, elevations, gradients);
+
+  const stats = document.getElementById("stats");
+  stats.textContent = "";
+  stats.style.display = "block";
+  const heading = document.createElement("h2");
+  heading.textContent = name;
+  stats.appendChild(heading);
+  const summary = document.createElement("p");
+  summary.textContent =
+    "Distance " + totalKm.toFixed(2) + " km · Ascent " + Math.round(ascent) +
+    " m · Descent " + Math.round(descent) + " m · Highest " +
+    Math.round(Math.max(...elevations)) + " m · Max gradient " +
+    Math.max(...gradients).toFixed(1) + " % · Elevation source: " + source;
+  stats.appendChild(summary);
+
+  const climbs = detectClimbs(cumulative, elevations, gradients);
+  const climbHeading = document.createElement("h3");
+  climbHeading.textContent = "Climbs (category is an estimate)";
+  stats.appendChild(climbHeading);
+  if (!climbs.length) {
+    const none = document.createElement("p");
+    none.textContent = "No climbs detected.";
+    stats.appendChild(none);
+    return;
+  }
+  const table = document.createElement("table");
+  const head = document.createElement("tr");
+  for (const label of ["Start (km)", "Length (km)", "Gain (m)", "Avg %", "Max %", "Category"]) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    head.appendChild(th);
+  }
+  table.appendChild(head);
+  for (const climb of climbs) {
+    const row = document.createElement("tr");
+    const cells = [climb.startKm.toFixed(2), climb.distanceKm.toFixed(2),
+      Math.round(climb.gain), climb.avg.toFixed(1), climb.max.toFixed(1),
+      climb.category];
+    for (const value of cells) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      row.appendChild(td);
+    }
+    table.appendChild(row);
+  }
+  stats.appendChild(table);
+}
+</script>
+</body>
+</html>

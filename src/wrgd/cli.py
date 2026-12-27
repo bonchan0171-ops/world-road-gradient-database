@@ -8,6 +8,7 @@ from pathlib import Path
 
 import rasterio.errors
 
+from wrgd.analysis.climbs import detect_climbs
 from wrgd.analysis.difficulty import calculate_difficulty
 from wrgd.analysis.score import calculate_score
 from wrgd.app import (
@@ -25,6 +26,7 @@ from wrgd.io import (
     write_road_network_topology_json,
 )
 from wrgd.io.csv_writer import write_csv
+from wrgd.io.dem_fetch import bounds_for_coordinates, fetch_dem
 from wrgd.io.dem_loader import DEMLoader
 from wrgd.io.geojson_writer import GeoJSONWriter
 from wrgd.io.gpkg_writer import GeoPackageWriter
@@ -36,6 +38,7 @@ from wrgd.network import (
 )
 from wrgd.profile import ElevationProfile
 from wrgd.road.builder import RoadSegmentBuilder
+from wrgd.road.segment import RoadSegment
 from wrgd.visualization.leaflet import export_leaflet_map
 
 SUPPORTED_ROAD_TYPES = sorted(OSMReader.SUPPORTED_HIGHWAYS)
@@ -72,6 +75,33 @@ def run_map(args) -> None:
     print(f"HTML     : {output_path}")
 
 
+def print_climbs(road_segment: RoadSegment) -> None:
+    """検出した登り区間の一覧を表示する。"""
+    climbs = detect_climbs(road_segment)
+    print()
+    print("Climbs (category is an estimate):")
+    if not climbs:
+        print("  (none detected)")
+        return
+    for number, climb in enumerate(climbs, start=1):
+        category = (
+            "HC"
+            if climb.category == "HC"
+            else (
+                f"Cat {climb.category}"
+                if climb.category != "uncategorized"
+                else "uncategorized"
+            )
+        )
+        print(
+            f"  {number}. start {climb.start_distance_m / 1000:.2f} km, "
+            f"{climb.distance_m / 1000:.2f} km, "
+            f"+{climb.elevation_gain_m:.0f} m, "
+            f"avg {climb.average_gradient_pct:.1f} %, "
+            f"max {climb.max_gradient_pct:.1f} %, {category}"
+        )
+
+
 def run_demo_command(args: argparse.Namespace) -> None:
     """合成データによるゼロセットアップデモを実行する。"""
     result = run_demo(Path(args.output_dir))
@@ -87,6 +117,7 @@ def run_demo_command(args: argparse.Namespace) -> None:
     print(f"Difficulty        : {difficulty.name}")
     print(f"Difficulty Level  : {difficulty.level}")
     print(f"Evaluation Score  : {score:.1f}")
+    print_climbs(result.segment)
     print()
     print(f"Elevation profile : {result.profile_path}")
     print(f"Segments GeoJSON  : {result.geojson_path}")
@@ -345,7 +376,17 @@ def main() -> None:
 
     analyze.add_argument(
         "--dem",
-        help="DEM file (.tif), required with --route and Network Route mode",
+        help=(
+            "DEM file (.tif) or 'auto' to download Copernicus DEM GLO-30 "
+            "tiles for the route area; required with --route"
+        ),
+    )
+
+    analyze.add_argument(
+        "--dem-cache",
+        type=Path,
+        default=Path.home() / ".cache" / "wrgd" / "dem",
+        help="Cache directory for --dem auto (default: ~/.cache/wrgd/dem)",
     )
 
     analyze.add_argument(
@@ -460,13 +501,20 @@ def main() -> None:
         )
         return
 
-    if not dem_file.exists():
+    if args.dem != "auto" and not dem_file.exists():
         print(f"Error: DEM file not found: {dem_file}")
         return
 
     try:
         coordinates = load_route(route_file)
         builder_coordinates = to_builder_coordinates(coordinates)
+
+        if args.dem == "auto":
+            print("Downloading Copernicus DEM GLO-30 tiles (cached)...")
+            dem_file = fetch_dem(
+                bounds_for_coordinates(builder_coordinates),
+                args.dem_cache,
+            )
 
         dem_loader = DEMLoader(dem_file)
         dem_loader.load()
@@ -520,6 +568,7 @@ def main() -> None:
         print(f"Difficulty        : {difficulty.name}")
         print(f"Difficulty Level  : {difficulty.level}")
         print(f"Evaluation Score  : {score:.1f}")
+        print_climbs(road_segment)
     except (ValueError, RuntimeError, rasterio.errors.RasterioIOError) as error:
         print(f"Error: {error}")
 
