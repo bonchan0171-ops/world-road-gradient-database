@@ -19,6 +19,9 @@ No route file, no DEM download — the demo generates synthetic data and runs
 the full analysis pipeline:
 
 ```bash
+
+
+**[▶ Open the interactive gradient map demo in your browser](https://bonchan0171-ops.github.io/world-road-gradient-database/demo/)** (synthetic data)
 pip install wrgd
 wrgd demo
 ```

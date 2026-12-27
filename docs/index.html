@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>WRGD — World Road Geometry Database</title>
+<style>
+body { font-family: sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; line-height: 1.6; color: #222; }
+code { background: #f0f0f0; padding: 2px 6px; border-radius: 4px; }
+pre { background: #f6f8fa; padding: 16px; border-radius: 8px; overflow-x: auto; }
+a.button { display: inline-block; background: #1f77b4; color: white; padding: 10px 18px; border-radius: 8px; text-decoration: none; }
+img { max-width: 100%; }
+</style>
+</head>
+<body>
+<h1>WRGD — World Road Geometry Database</h1>
+<p>Analyze road gradient, elevation, and curvature from DEM data with Python.
+Turn GPX / GeoJSON routes and OpenStreetMap road networks into statistics,
+GeoJSON, GeoPackage, and interactive gradient maps.</p>
+<p><a class="button" href="demo/">Open the interactive gradient map demo</a></p>
+<p><img src="assets/demo-elevation-profile.svg" alt="WRGD demo elevation profile (synthetic data)"/></p>
+<h2>Try it in 30 seconds</h2>
+<pre>pip install wrgd
+wrgd demo</pre>
+<p>No input files needed: the demo generates a synthetic mountain-pass route
+and DEM, then writes an elevation profile, segment GeoJSON, and a gradient map.</p>
+<p><a href="https://github.com/bonchan0171-ops/world-road-gradient-database">GitHub repository</a> ·
+<a href="https://pypi.org/project/wrgd/">PyPI</a></p>
+</body>
+</html>
