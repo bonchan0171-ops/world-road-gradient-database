@@ -19,12 +19,14 @@ No route file, no DEM download — the demo generates synthetic data and runs
 the full analysis pipeline:
 
 ```bash
-
-
-**[▶ Open the interactive gradient map demo in your browser](https://bonchan0171-ops.github.io/world-road-gradient-database/demo/)** (synthetic data)
 pip install wrgd
 wrgd demo
 ```
+
+**[▶ Try the GPX gradient viewer in your browser](https://bonchan0171-ops.github.io/world-road-gradient-database/viewer/)**
+— drop your own GPX file, no install needed.
+[Interactive gradient map demo](https://bonchan0171-ops.github.io/world-road-gradient-database/demo/)
+(synthetic data)
 
 ```text
 WRGD Demo (synthetic data)
@@ -77,6 +79,9 @@ This project is a good fit for:
 WRGD currently supports:
 
 - Zero-setup demo with synthetic data via `wrgd demo`
+- Climb detection with Tour de France-style categories (HC / Cat 1-4, estimate)
+- Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30)
+- Browser GPX gradient viewer (no install, drag & drop)
 - DEM (GeoTIFF) loading
 - Elevation lookup from latitude and longitude
 - Haversine distance calculation
@@ -106,6 +111,36 @@ WRGD currently supports:
 > latest patch release of your series (as of 2026-12: 3.12.17+, 3.13.19+,
 > 3.14.12+, or 3.15.4+), or a distribution build with the same fixes applied.
 > CI tests Python 3.12, 3.13, 3.14, and 3.15.
+
+
+## Climbs, automatic DEM, and the browser viewer
+
+Analyze your own route without preparing a DEM file — `--dem auto`
+downloads Copernicus DEM GLO-30 tiles for the route area and caches them
+in `~/.cache/wrgd/dem` (change with `--dem-cache`):
+
+```bash
+pip install wrgd
+wrgd analyze --route ride.gpx --dem auto
+```
+
+The report includes detected climbs with Tour de France-style categories
+(HC / Cat 1-4). Categories are estimates from
+`score = length (km) × average gradient (%)`
+(HC ≥ 100, Cat 1 ≥ 60, Cat 2 ≥ 40, Cat 3 ≥ 20, Cat 4 ≥ 10).
+In Python: `from wrgd.analysis import detect_climbs`.
+
+Prefer no install? Open the
+[GPX gradient viewer](https://bonchan0171-ops.github.io/world-road-gradient-database/viewer/)
+and drop a GPX file. Elevation comes from the GPX file when present,
+otherwise from the Open-Meteo Elevation API (Copernicus DEM GLO-90).
+
+DEM data: Copernicus DEM GLO-30, © DLR e.V. 2010-2014 and
+© Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS
+by the European Union and ESA. Tiles are fetched from the public
+`copernicus-dem-30m` bucket on AWS Open Data
+(https://registry.opendata.aws/copernicus-dem/),
+DOI: https://doi.org/10.5270/ESA-c5d3d65
 
 ## Installation
 
