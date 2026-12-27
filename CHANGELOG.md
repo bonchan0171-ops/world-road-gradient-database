@@ -7,6 +7,18 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.6.0 - 2026-12-27
+
+### Added
+
+- Share-card image: turn an analysis result into one picture you can post
+  on social media — distance, ascent, highest point, steepest gradient,
+  corner and hairpin counts, a climb-category badge, and the elevation
+  profile. The browser viewer downloads it as a PNG; the CLI writes an
+  SVG with `--share-card` (`analyze` and `demo`, demo also writes
+  `share_card.svg` by default). In Python:
+  `wrgd.visualization.write_share_card`
+
 ## v1.5.0 - 2026-12-27
 
 ### Added

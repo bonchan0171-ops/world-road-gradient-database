@@ -24,6 +24,7 @@ from wrgd.profile import ElevationProfile
 from wrgd.road.builder import RoadSegmentBuilder
 from wrgd.road.segment import RoadSegment
 from wrgd.visualization.leaflet import export_leaflet_map
+from wrgd.visualization.share_card import write_share_card
 
 # 合成DEMの範囲（緯度・経度）。実在の地形とは無関係な値。
 _DEM_BOUNDS = (137.94, 34.96, 138.06, 35.10)  # 西, 南, 東, 北
@@ -40,6 +41,7 @@ class DemoResult:
     profile_path: Path
     geojson_path: Path
     map_path: Path
+    card_path: Path
 
 
 def demo_route_coordinates() -> list[tuple[float, float]]:
@@ -89,8 +91,8 @@ def write_demo_dem(path: Path) -> Path:
     return path
 
 
-def run_demo(output_dir: Path) -> DemoResult:
-    """合成データで解析を実行し、PNG・GeoJSON・HTML地図を書き出す。"""
+def run_demo(output_dir: Path, card_path: Path | None = None) -> DemoResult:
+    """合成データで解析を実行し、PNG・GeoJSON・HTML地図・シェアカードを書き出す。"""
     output_dir.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -115,9 +117,13 @@ def run_demo(output_dir: Path) -> DemoResult:
         html_path=str(map_path),
         title="WRGD Demo Gradient Map (synthetic data)",
     )
+    if card_path is None:
+        card_path = output_dir / "share_card.svg"
+    write_share_card(segment, card_path, "デモの峠道（合成データ）")
     return DemoResult(
         segment=segment,
         profile_path=profile_path,
         geojson_path=geojson_path,
         map_path=map_path,
+        card_path=card_path,
     )

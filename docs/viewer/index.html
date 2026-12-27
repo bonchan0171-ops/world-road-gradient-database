@@ -21,6 +21,9 @@ table { border-collapse: collapse; margin-top: 8px; }
 th, td { border: 1px solid #ccc; padding: 4px 10px; text-align: right; }
 th { background: #f6f8fa; }
 small { color: #555; }
+#share { display: none; margin-top: 16px; padding: 12px 20px; font-size: 16px;
+  border: 0; border-radius: 10px; background: #10222e; color: #fff;
+  cursor: pointer; }
 </style>
 </head>
 <body>
@@ -28,7 +31,8 @@ small { color: #555; }
 <h1>WRGD GPX Gradient Viewer</h1>
 <p>Drop a GPX file to see its gradient-colored route, elevation profile,
 climbs, and corners (for motorcycle riders: how many corners, hairpins,
-and how winding the road is). Everything runs in your browser; the file
+and how winding the road is). You can also download a share-card image
+(PNG) of the result to post on social media. Everything runs in your browser; the file
 is not uploaded.
 Elevation comes from the GPX file when present, otherwise from the
 <a href="https://open-meteo.com/en/docs/elevation-api">Open-Meteo Elevation API</a>
@@ -47,6 +51,7 @@ Elevation comes from the GPX file when present, otherwise from the
 <span style="background:#d62728"></span>&ge;9%</p>
 <svg id="profile" viewBox="0 0 1000 300" role="img"
   aria-label="Elevation profile"></svg>
+<button id="share" type="button">シェアカード画像をダウンロード（PNG）</button>
 <div id="stats"></div>
 <p><small>Climb categories are estimates (score = length km × average
 gradient %; HC &ge;100, Cat 1 &ge;60, Cat 2 &ge;40, Cat 3 &ge;20,
@@ -65,6 +70,7 @@ const statusEl = document.getElementById("status");
 const errorEl = document.getElementById("error");
 let map = null;
 let routeLayer = null;
+let shareData = null;
 
 drop.addEventListener("click", () => fileInput.click());
 drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
@@ -301,6 +307,110 @@ function drawProfile(cumulative, elevations, gradients) {
   svg.style.display = "block";
 }
 
+
+// 解析結果を1200×630のシェアカードPNGにしてダウンロードする。
+// Python版 wrgd.visualization.share_card と同じ要素・言い回し。
+// 地図タイルは含めず、標高プロファイルと数字で構成する。
+function downloadShareCard() {
+  if (!shareData) return;
+  const d = shareData;
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200;
+  canvas.height = 630;
+  const ctx = canvas.getContext("2d");
+  const font = (size, bold) =>
+    (bold ? "bold " : "") + size + "px 'Hiragino Sans', 'Noto Sans JP', sans-serif";
+  ctx.fillStyle = "#10222e";
+  ctx.fillRect(0, 0, 1200, 630);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = font(54, true);
+  const title = d.name.replace(/\.gpx$/i, "");
+  ctx.fillText(title.length > 24 ? title.slice(0, 23) + "…" : title, 60, 92);
+  ctx.fillStyle = "#b8cdd8";
+  ctx.font = font(28);
+  ctx.fillText("峠とコーナーの記録", 60, 140);
+  const categorized = d.climbs.filter((c) => c.category !== "uncategorized");
+  if (categorized.length) {
+    const best = categorized.reduce((a, b) =>
+      (b.distanceKm * b.avg > a.distanceKm * a.avg ? b : a));
+    const label = best.category === "HC" ? "HC級" :
+      best.category.replace("Cat ", "") + "級";
+    ctx.fillStyle = "#ffb454";
+    ctx.beginPath();
+    ctx.roundRect(800, 48, 340, 64, 32);
+    ctx.fill();
+    ctx.fillStyle = "#10222e";
+    ctx.font = font(32, true);
+    ctx.textAlign = "center";
+    ctx.fillText(label + "の峠を制覇！", 970, 91);
+    ctx.textAlign = "left";
+  }
+  // 標高プロファイル（勾配で色分けした線＋塗りつぶし）
+  ctx.fillStyle = "#1a3444";
+  ctx.beginPath();
+  ctx.roundRect(40, 160, 1120, 250, 16);
+  ctx.fill();
+  const left = 60, top = 180, width = 1080, height = 210;
+  const total = d.cumulative[d.cumulative.length - 1] || 1;
+  let low = Math.min(...d.elevations), high = Math.max(...d.elevations);
+  const pad = Math.max(10, (high - low) * 0.1);
+  low -= pad; high += pad;
+  const X = (i) => left + d.cumulative[i] / total * width;
+  const Y = (i) => top + height - (d.elevations[i] - low) / (high - low) * height;
+  ctx.beginPath();
+  ctx.moveTo(left, top + height);
+  d.elevations.forEach((_, i) => ctx.lineTo(X(i), Y(i)));
+  ctx.lineTo(left + width, top + height);
+  ctx.closePath();
+  ctx.fillStyle = "rgba(46, 196, 182, 0.25)";
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.lineCap = "round";
+  for (let i = 0; i < d.gradients.length; i++) {
+    ctx.strokeStyle = gradientColor(d.gradients[i]);
+    ctx.beginPath();
+    ctx.moveTo(X(i), Y(i));
+    ctx.lineTo(X(i + 1), Y(i + 1));
+    ctx.stroke();
+  }
+  const hairpins = d.corners.filter((c) => c.category === "hairpin").length;
+  const stats = [
+    ["距離", d.totalKm.toFixed(1) + " km"],
+    ["登った高さ", Math.round(d.ascent) + " m"],
+    ["一番高い所", Math.round(Math.max(...d.elevations)) + " m"],
+    ["坂のキツさ 最大", Math.max(...d.gradients).toFixed(1) + " %"],
+    ["コーナー", d.corners.length + " 個"],
+    ["ヘアピン", hairpins + " 個"],
+  ];
+  stats.forEach(([label, value], i) => {
+    const x = 60 + i * 182;
+    ctx.fillStyle = "#b8cdd8";
+    ctx.font = font(26);
+    ctx.fillText(label, x, 478);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = font(46, true);
+    ctx.fillText(value, x, 528);
+  });
+  ctx.fillStyle = "#ffb454";
+  ctx.font = font(26, true);
+  ctx.fillText("WRGD", 60, 592);
+  ctx.fillStyle = "#b8cdd8";
+  ctx.font = font(22);
+  ctx.textAlign = "right";
+  ctx.fillText(
+    "https://bonchan0171-ops.github.io/world-road-gradient-database/viewer/",
+    1140, 592);
+  ctx.textAlign = "left";
+  canvas.toBlob((blob) => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = title + "-share-card.png";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  }, "image/png");
+}
+document.getElementById("share").addEventListener("click", downloadShareCard);
+
 async function handleFile(file) {
   errorEl.textContent = "";
   statusEl.textContent = "Reading " + file.name + " …";
@@ -457,6 +567,10 @@ function render(name, points, source) {
     }
     stats.appendChild(cornerTable);
   }
+
+  shareData = { name, totalKm, ascent, cumulative, elevations, gradients,
+    climbs, corners };
+  document.getElementById("share").style.display = "block";
 }
 </script>
 </body>
