@@ -7,6 +7,17 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.7.0 - 2026-12-27
+
+### Changed
+
+- Share-card image is now plan-view based: the hero is the route shape
+  seen from above, colored by gradient, with start / goal / highest-point
+  markers, sharp and hairpin corner rings, a north arrow, and a scale
+  bar. The elevation profile is shown small alongside, with a
+  plain-language legend for the line colors. Applies to both the browser
+  viewer PNG and the CLI SVG.
+
 ## v1.6.0 - 2026-12-27
 
 ### Added

@@ -1,6 +1,7 @@
 """シェアカード（SVG）生成のテスト。"""
 
 import math
+import re
 from pathlib import Path
 
 import pytest
@@ -55,8 +56,24 @@ def test_share_card_contains_key_numbers() -> None:
     assert "級の峠を制覇！" in svg
     assert "WRGD" in svg
     assert VIEWER_URL in svg
-    # 標高プロファイルの線が描かれている
-    assert svg.count("<line") == 60
+    # 平面図（勾配色の軌跡）と小さな標高プロファイルが描かれている
+    assert "上から見た道の形" in svg
+    assert "N ↑" in svg
+    assert svg.count('class="plan-segment"') == 60
+    assert svg.count('class="profile-segment"') == 60
+    assert "高さの変化（横から見た図）" in svg
+    # スタート・ゴール・一番高い所のマーカー
+    assert "スタート" in svg
+    assert "ゴール" in svg
+    assert "一番高い所 780 m" in svg
+    # 線の色の凡例（4色）
+    assert "線の色＝坂のキツさ" in svg
+    for label in ("ゆるやか", "そこそこ", "きつい", "とてもきつい"):
+        assert label in svg
+    assert svg.count('class="legend-swatch"') == 4
+    # 縮尺バー
+    assert 'class="scale-bar"' in svg
+    assert "5 km" in svg
 
 
 def test_share_card_escapes_title_and_truncates() -> None:
@@ -94,3 +111,43 @@ def test_write_share_card(tmp_path: Path) -> None:
     path = write_share_card(_mountain_segment(), tmp_path / "sub" / "card.svg", "峠")
     assert path.is_file()
     assert path.read_text(encoding="utf-8").startswith("<svg")
+
+
+def test_share_card_plan_view_stays_in_panel() -> None:
+    """東西に長いルートでも平面図がパネル内に収まる。"""
+    coordinates = [(35.0 + 0.01 * math.sin(i / 5), 137.0 + 0.01 * i) for i in range(41)]
+    elevations = [100.0 + 10 * i for i in range(41)]
+    segment = RoadSegment(
+        coordinates=coordinates,
+        elevations=elevations,
+        distances=[900.0] * 40,
+        gradients=[1.1] * 40,
+    )
+    svg = build_share_card_svg(segment, "東西ルート")
+    plan_lines = re.findall(
+        r'class="plan-segment" x1="([\d.]+)" y1="([\d.]+)" '
+        r'x2="([\d.]+)" y2="([\d.]+)"',
+        svg,
+    )
+    assert len(plan_lines) == 40
+    for x1, y1, x2, y2 in plan_lines:
+        for x in (float(x1), float(x2)):
+            assert 40 <= x <= 770
+        for y in (float(y1), float(y2)):
+            assert 160 <= y <= 420
+
+
+def test_share_card_marks_hairpin_corners() -> None:
+    """ヘアピンの場所にリングが描かれる。"""
+    # 往路と復路がほぼ重なる折り返しルート（ヘアピン検出用）。
+    coordinates = [(35.0 + 0.001 * i, 137.0) for i in range(21)]
+    coordinates += [(35.02 - 0.001 * i, 137.0005) for i in range(1, 21)]
+    count = len(coordinates)
+    segment = RoadSegment(
+        coordinates=coordinates,
+        elevations=[100.0 + i for i in range(count)],
+        distances=[111.0] * (count - 1),
+        gradients=[0.9] * (count - 1),
+    )
+    svg = build_share_card_svg(segment, "折り返し")
+    assert 'class="corner-marker"' in svg

@@ -146,10 +146,13 @@ In Python: `from wrgd.analysis import analyze_corners`. The browser
 viewer shows the same corner summary and marks sharp and hairpin
 corners on the map.
 
-Want to show off the ride? Make a share card: one picture with the
+Want to show off the ride? Make a share card: one picture whose hero is
+the plan view of the route — the winding shape seen from above, colored
+by how steep each part is, with start, goal, and highest-point markers —
+plus a small elevation profile, a plain-language color legend, the
 distance, how high you climbed, the steepest gradient, corner and
-hairpin counts, a badge for the climb category you conquered, and the
-elevation profile — ready to post on X or anywhere else. The browser
+hairpin counts, and a badge for the climb category you conquered.
+Ready to post on X or anywhere else. The browser
 viewer downloads it as a PNG; from the CLI, add `--share-card card.svg`
 to `wrgd analyze` (the demo writes `share_card.svg` automatically).
 In Python: `from wrgd.visualization import write_share_card`.
