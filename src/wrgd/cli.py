@@ -16,6 +16,7 @@ from wrgd.app import (
     print_report,
     to_builder_coordinates,
 )
+from wrgd.demo import run_demo
 from wrgd.io import (
     write_network_route_geojson,
     write_network_route_json,
@@ -69,6 +70,27 @@ def run_map(args) -> None:
     print(f"DEM      : {args.dem}")
     print(f"Segments : {len(road_segment.segments)}")
     print(f"HTML     : {output_path}")
+
+
+def run_demo_command(args: argparse.Namespace) -> None:
+    """合成データによるゼロセットアップデモを実行する。"""
+    result = run_demo(Path(args.output_dir))
+    statistics = result.segment.statistics()
+    difficulty = calculate_difficulty(statistics)
+    score = calculate_score(statistics)
+
+    print("WRGD Demo (synthetic data)")
+    print("==========================")
+    print("No input files needed: route and DEM are generated synthetically.")
+    print(f"Points: {result.segment.point_count()}")
+    print_report(result.segment)
+    print(f"Difficulty        : {difficulty.name}")
+    print(f"Difficulty Level  : {difficulty.level}")
+    print(f"Evaluation Score  : {score:.1f}")
+    print()
+    print(f"Elevation profile : {result.profile_path}")
+    print(f"Segments GeoJSON  : {result.geojson_path}")
+    print(f"Gradient map      : {result.map_path}")
 
 
 def run_network(args: argparse.Namespace) -> None:
@@ -380,14 +402,31 @@ def main() -> None:
         help="Output HTML path",
     )
 
+    demo_parser = subparsers.add_parser(
+        "demo",
+        help="Run a zero-setup demo with synthetic data (no input files needed)",
+    )
+    demo_parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("output/demo"),
+        help="Directory for demo outputs (default: output/demo)",
+    )
+
     argv = sys.argv[1:]
-    if argv and argv[0].startswith("-"):
+    # 後方互換: 先頭がオプションなら analyze 扱い。ただし単独の
+    # -h/--help はサブコマンド一覧を表示する。
+    if argv and argv[0].startswith("-") and argv not in (["-h"], ["--help"]):
         argv = ["analyze", *argv]
 
     args = parser.parse_args(argv)
 
     if args.command == "map":
         run_map(args)
+        return
+
+    if args.command == "demo":
+        run_demo_command(args)
         return
 
     if args.topology_json and not args.network:

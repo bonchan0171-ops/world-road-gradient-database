@@ -34,6 +34,7 @@ classifiers = [
 ]
 
 dependencies = [
+    "matplotlib",
     "numpy",
     "rasterio",
 ]
