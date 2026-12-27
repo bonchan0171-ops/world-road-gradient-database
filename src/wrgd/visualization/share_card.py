@@ -215,7 +215,7 @@ def _nearest_elevation(
         key=lambda i: (segment.coordinates[i][0] - latitude) ** 2
         + (segment.coordinates[i][1] - longitude) ** 2,
     )
-    return segment.elevations[index]
+    return float(segment.elevations[index])
 
 
 def _bird_view(segment: RoadSegment, corners: CornerSummary) -> tuple[str, float]:
