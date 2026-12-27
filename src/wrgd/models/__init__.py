@@ -4,6 +4,7 @@ WRGD data models.
 
 from .climb import Climb
 from .coordinate import Coordinate
+from .corner import Corner, CornerSummary
 from .difficulty import DifficultyLevel
 from .network_edge import NetworkEdge
 from .network_node import NetworkNode
@@ -16,6 +17,8 @@ from .road_statistics import RoadStatistics
 __all__ = [
     "Climb",
     "Coordinate",
+    "Corner",
+    "CornerSummary",
     "DifficultyLevel",
     "NetworkEdge",
     "NetworkNode",

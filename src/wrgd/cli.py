@@ -9,6 +9,7 @@ from pathlib import Path
 import rasterio.errors
 
 from wrgd.analysis.climbs import detect_climbs
+from wrgd.analysis.corners import analyze_corners
 from wrgd.analysis.difficulty import calculate_difficulty
 from wrgd.analysis.score import calculate_score
 from wrgd.app import (
@@ -102,6 +103,33 @@ def print_climbs(road_segment: RoadSegment) -> None:
         )
 
 
+def print_corners(road_segment: RoadSegment) -> None:
+    """コーナー集計（ライダー向け）を表示する。"""
+    summary = analyze_corners(road_segment.coordinates)
+    counts = summary.category_counts()
+    print()
+    print("Corners (category is an estimate):")
+    print(
+        f"  total {summary.total_count} "
+        f"(left {summary.left_count}, right {summary.right_count}), "
+        f"hairpins {summary.hairpin_count}, "
+        f"sharp {counts['sharp']}, medium {counts['medium']}, "
+        f"gentle {counts['gentle']}"
+    )
+    print(f"  winding: {summary.winding_per_km:.1f} corners/km")
+    notable = [
+        corner for corner in summary.corners if corner.category in ("sharp", "hairpin")
+    ]
+    for corner in notable[:20]:
+        print(
+            f"  {corner.category} {corner.direction} at "
+            f"{corner.distance_m / 1000:.2f} km, "
+            f"{corner.angle_deg:.0f} deg, radius ~{corner.radius_m:.0f} m"
+        )
+    if len(notable) > 20:
+        print(f"  ... and {len(notable) - 20} more sharp/hairpin corners")
+
+
 def run_demo_command(args: argparse.Namespace) -> None:
     """合成データによるゼロセットアップデモを実行する。"""
     result = run_demo(Path(args.output_dir))
@@ -118,6 +146,7 @@ def run_demo_command(args: argparse.Namespace) -> None:
     print(f"Difficulty Level  : {difficulty.level}")
     print(f"Evaluation Score  : {score:.1f}")
     print_climbs(result.segment)
+    print_corners(result.segment)
     print()
     print(f"Elevation profile : {result.profile_path}")
     print(f"Segments GeoJSON  : {result.geojson_path}")
@@ -569,6 +598,7 @@ def main() -> None:
         print(f"Difficulty Level  : {difficulty.level}")
         print(f"Evaluation Score  : {score:.1f}")
         print_climbs(road_segment)
+        print_corners(road_segment)
     except (ValueError, RuntimeError, rasterio.errors.RasterioIOError) as error:
         print(f"Error: {error}")
 

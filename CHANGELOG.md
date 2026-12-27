@@ -7,6 +7,16 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.5.0 - 2026-12-27
+
+### Added
+
+- Corner detection for motorcycle riders (`wrgd.analysis.analyze_corners`):
+  corner count, hairpins, left/right split, and winding (corners per km),
+  shown by `analyze` and `demo`. Categories (gentle / medium / sharp /
+  hairpin) are estimates from the total change of direction
+- Browser GPX viewer: corner summary plus sharp/hairpin markers on the map
+
 ## v1.4.0 - 2026-12-27
 
 ### Added
