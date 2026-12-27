@@ -55,6 +55,7 @@ interactive gradient map to `output/demo/`:
 output/demo/elevation_profile.png
 output/demo/segments.geojson
 output/demo/gradient_map.html
+output/demo/share_card.svg
 ```
 
 Use `--output-dir` to choose another directory. The demo route and DEM are
@@ -82,6 +83,8 @@ WRGD currently supports:
 - Climb detection with Tour de France-style categories (HC / Cat 1-4, estimate)
 - Corner detection for motorcycle riders (corner count, hairpins,
   left/right, winding corners per km; category is an estimate)
+- Share-card image of your result (distance, ascent, corners, hairpins,
+  climb badge, elevation profile) to post on social media
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30)
 - Browser GPX gradient viewer (no install, drag & drop)
 - DEM (GeoTIFF) loading
@@ -142,6 +145,14 @@ hairpin) are estimates from how much the direction of travel changes.
 In Python: `from wrgd.analysis import analyze_corners`. The browser
 viewer shows the same corner summary and marks sharp and hairpin
 corners on the map.
+
+Want to show off the ride? Make a share card: one picture with the
+distance, how high you climbed, the steepest gradient, corner and
+hairpin counts, a badge for the climb category you conquered, and the
+elevation profile — ready to post on X or anywhere else. The browser
+viewer downloads it as a PNG; from the CLI, add `--share-card card.svg`
+to `wrgd analyze` (the demo writes `share_card.svg` automatically).
+In Python: `from wrgd.visualization import write_share_card`.
 
 Prefer no install? Open the
 [GPX gradient viewer](https://bonchan0171-ops.github.io/world-road-gradient-database/viewer/)

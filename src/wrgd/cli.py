@@ -41,6 +41,7 @@ from wrgd.profile import ElevationProfile
 from wrgd.road.builder import RoadSegmentBuilder
 from wrgd.road.segment import RoadSegment
 from wrgd.visualization.leaflet import export_leaflet_map
+from wrgd.visualization.share_card import write_share_card
 
 SUPPORTED_ROAD_TYPES = sorted(OSMReader.SUPPORTED_HIGHWAYS)
 
@@ -132,7 +133,7 @@ def print_corners(road_segment: RoadSegment) -> None:
 
 def run_demo_command(args: argparse.Namespace) -> None:
     """合成データによるゼロセットアップデモを実行する。"""
-    result = run_demo(Path(args.output_dir))
+    result = run_demo(Path(args.output_dir), card_path=args.share_card)
     statistics = result.segment.statistics()
     difficulty = calculate_difficulty(statistics)
     score = calculate_score(statistics)
@@ -151,6 +152,7 @@ def run_demo_command(args: argparse.Namespace) -> None:
     print(f"Elevation profile : {result.profile_path}")
     print(f"Segments GeoJSON  : {result.geojson_path}")
     print(f"Gradient map      : {result.map_path}")
+    print(f"Share card (SVG)  : {result.card_path}")
 
 
 def run_network(args: argparse.Namespace) -> None:
@@ -454,6 +456,12 @@ def main() -> None:
     )
 
     analyze.add_argument(
+        "--share-card",
+        type=Path,
+        help="Optional SVG share-card output path (--route only)",
+    )
+
+    analyze.add_argument(
         "--gpkg",
         type=Path,
         help="Optional output GeoPackage path for road segments",
@@ -475,6 +483,11 @@ def main() -> None:
     demo_parser = subparsers.add_parser(
         "demo",
         help="Run a zero-setup demo with synthetic data (no input files needed)",
+    )
+    demo_parser.add_argument(
+        "--share-card",
+        type=Path,
+        help="SVG share-card path (default: <output-dir>/share_card.svg)",
     )
     demo_parser.add_argument(
         "--output-dir",
@@ -507,6 +520,10 @@ def main() -> None:
         args.avoid_bridges or args.avoid_tunnels or args.road_types is not None
     ):
         print("Error: Network Route filters cannot be used with --route.")
+        return
+
+    if args.share_card and args.network:
+        print("Error: --share-card is only available with --route.")
         return
 
     if args.network:
@@ -599,6 +616,9 @@ def main() -> None:
         print(f"Evaluation Score  : {score:.1f}")
         print_climbs(road_segment)
         print_corners(road_segment)
+        if args.share_card:
+            write_share_card(road_segment, args.share_card, route_file.stem)
+            print(f"Share card (SVG)  : {args.share_card}")
     except (ValueError, RuntimeError, rasterio.errors.RasterioIOError) as error:
         print(f"Error: {error}")
 
