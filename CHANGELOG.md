@@ -9,7 +9,18 @@ This project follows Semantic Versioning.
 
 ## Unreleased
 
+### Fixed
+
+- Declared `matplotlib` as a runtime dependency in `pyproject.toml`
+  (it was imported by the CLI but missing from package dependencies)
+
 ### Added
+
+- `wrgd demo` zero-setup demo that generates a deterministic synthetic
+  mountain-pass route and DEM, then writes an elevation profile PNG,
+  segment GeoJSON, and interactive gradient map
+- README quick start with `pip install wrgd` and `wrgd demo`, CI/PyPI/
+  license badges, and a demo elevation-profile image
 
 - `NetworkEdge.bridge` and `NetworkEdge.tunnel` attributes populated from OSM
   `bridge=yes` and `tunnel=yes` tags
