@@ -80,6 +80,8 @@ WRGD currently supports:
 
 - Zero-setup demo with synthetic data via `wrgd demo`
 - Climb detection with Tour de France-style categories (HC / Cat 1-4, estimate)
+- Corner detection for motorcycle riders (corner count, hairpins,
+  left/right, winding corners per km; category is an estimate)
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30)
 - Browser GPX gradient viewer (no install, drag & drop)
 - DEM (GeoTIFF) loading
@@ -129,6 +131,17 @@ The report includes detected climbs with Tour de France-style categories
 `score = length (km) × average gradient (%)`
 (HC ≥ 100, Cat 1 ≥ 60, Cat 2 ≥ 40, Cat 3 ≥ 20, Cat 4 ≥ 10).
 In Python: `from wrgd.analysis import detect_climbs`.
+
+Motorcycle riders care about corners, so the report also counts them:
+how many corners the road has, how many are tight hairpins, the
+left/right split, and how winding it is (corners per km). For example,
+"32 corners, 5 hairpins, 4.1 corners/km" tells you at a glance how
+twisty a mountain pass is before you ride it, or lets you look back at
+a tour you already rode. Corner categories (gentle / medium / sharp /
+hairpin) are estimates from how much the direction of travel changes.
+In Python: `from wrgd.analysis import analyze_corners`. The browser
+viewer shows the same corner summary and marks sharp and hairpin
+corners on the map.
 
 Prefer no install? Open the
 [GPX gradient viewer](https://bonchan0171-ops.github.io/world-road-gradient-database/viewer/)
