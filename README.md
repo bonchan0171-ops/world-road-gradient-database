@@ -102,6 +102,11 @@ WRGD currently supports:
 - Network-only mode exports every road edge to GeoJSON with `--output`
 ---
 
+> **Python version:** WRGD requires Python 3.12+. For security fixes, use the
+> latest patch release of your series (as of 2026-12: 3.12.17+, 3.13.19+,
+> 3.14.12+, or 3.15.4+), or a distribution build with the same fixes applied.
+> CI tests Python 3.12, 3.13, 3.14, and 3.15.
+
 ## Installation
 
 ```bash
