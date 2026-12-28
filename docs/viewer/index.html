@@ -35,7 +35,9 @@ small { color: #555; }
 climbs, and corners (for motorcycle riders: how many corners, hairpins,
 and how winding the road is). Switch the mode to 山 (hike) for a
 mountain record: summit check, steep sections, and a course-time
-estimate for hikers. You can also download a share-card image
+estimate for hikers, or to スキー/スノボ (ski/snowboard) for a run
+record: how many runs, the steepest slope in degrees, and the slope
+distribution. You can also download a share-card image
 (PNG) of the result — a bird's-eye view of the route lifted by its
 elevation and colored by gradient, so the corners and the ups and
 downs show in one picture — to post on social media. Everything runs in your browser; the file
@@ -53,7 +55,8 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 <p id="mode">モード:
 <label><input type="radio" name="mode" value="cycle" checked/> 自転車</label>
 <label><input type="radio" name="mode" value="ride"/> バイク</label>
-<label><input type="radio" name="mode" value="hike"/> 山</label></p>
+<label><input type="radio" name="mode" value="hike"/> 山</label>
+<label><input type="radio" name="mode" value="ski"/> スキー/スノボ</label></p>
 <div id="drop">Drop a .gpx file here, or click to choose one</div>
 <input type="file" id="file" accept=".gpx" hidden/>
 <p id="status"></p>
@@ -76,7 +79,12 @@ hairpin &ge;135°). In hike mode, a summit is estimated when the
 highest point is mid-route with at least 100 m of climbing before it
 and 50 m of descent after it; steep sections average at least 15 %
 over about 300 m; the course time is a rough estimate (4 km/h on the
-flat plus 1 hour per 300 m of ascent, no breaks). All use the same
+flat plus 1 hour per 300 m of ascent, no breaks). In ski/snowboard
+mode, runs and lifts are separated by elevation reversals of 10 m or
+more (a run needs at least 30 m of drop over 100 m), the steepest
+slope is the steepest average over about 100 m, and the level guide
+is under 20° beginner, 20–30° intermediate, 30° or more advanced —
+all estimates, not official course ratings. All use the same
 method as the
 <a href="https://github.com/bonchan0171-ops/world-road-gradient-database">WRGD Python library</a>.
 Map data © OpenStreetMap contributors.</small></p>
@@ -447,6 +455,106 @@ function formatCourseTime(hours) {
   return "約" + minutes + "分";
 }
 
+// Python版 wrgd.analysis.ski と同じ基準（滑走/リフト分離・斜度・区分）。
+// いずれも目安であり、スキー場公式のコース難易度表示の代わりにはならない。
+function analyzeSki(cumulative, elevations) {
+  const level = (angle) => angle < 20 ? "初級" : angle < 30 ? "中級" : "上級";
+  const band = (angle) => angle < 10 ? "ゆるやか" : angle < 20 ? "中くらい" :
+    angle < 30 ? "急" : "とても急";
+  // 標高が10m以上反転したら向きが変わったとみなす（ヒステリシス）。
+  const turns = [0];
+  let direction = 0, extreme = 0;
+  for (let i = 1; i < elevations.length; i++) {
+    const e = elevations[i];
+    if (direction === 0) {
+      if (e - elevations[turns[turns.length - 1]] >= 10) { direction = 1; extreme = i; }
+      else if (elevations[turns[turns.length - 1]] - e >= 10) { direction = -1; extreme = i; }
+    } else if (direction === 1) {
+      if (e >= elevations[extreme]) extreme = i;
+      else if (elevations[extreme] - e >= 10) { turns.push(extreme); direction = -1; extreme = i; }
+    } else {
+      if (e <= elevations[extreme]) extreme = i;
+      else if (e - elevations[extreme] >= 10) { turns.push(extreme); direction = 1; extreme = i; }
+    }
+  }
+  if (turns[turns.length - 1] !== elevations.length - 1) {
+    turns.push(elevations.length - 1);
+  }
+  const legs = [];
+  for (let k = 0; k + 1 < turns.length; k++) {
+    const start = turns[k], finish = turns[k + 1];
+    if (finish <= start) continue;
+    const change = elevations[finish] - elevations[start];
+    const prev = legs[legs.length - 1];
+    if (prev) {
+      const prevChange = elevations[prev[1]] - elevations[prev[0]];
+      if ((change > 0) === (prevChange > 0) && change !== 0 && prevChange !== 0) {
+        prev[1] = finish;
+        continue;
+      }
+    }
+    legs.push([start, finish]);
+  }
+  const runs = [], runSpans = [];
+  let liftCount = 0;
+  for (const [start, finish] of legs) {
+    const distance = cumulative[finish] - cumulative[start];
+    const change = elevations[finish] - elevations[start];
+    if (change < 0 && -change >= 30 && distance >= 100) {
+      runs.push({ startKm: cumulative[start] / 1000, distanceM: distance,
+        drop: -change,
+        angle: Math.atan(-change / distance) * 180 / Math.PI });
+      runSpans.push([start, finish]);
+    } else if (change >= 30 && distance >= 100) liftCount++;
+  }
+  let steepest = null;
+  for (const [spanStart, spanEnd] of runSpans) {
+    let end = spanStart;
+    for (let start = spanStart; start < spanEnd; start++) {
+      end = Math.max(end, start + 1);
+      while (end < spanEnd && cumulative[end] - cumulative[start] < 100) end++;
+      const distance = cumulative[end] - cumulative[start];
+      if (distance < 50) continue;
+      const drop = elevations[start] - elevations[end];
+      if (drop <= 0) continue;
+      const angle = Math.atan(drop / distance) * 180 / Math.PI;
+      if (!steepest || angle > steepest.angle) {
+        steepest = { startKm: cumulative[start] / 1000, distanceM: distance,
+          drop, gradient: drop / distance * 100, angle, level: level(angle) };
+      }
+    }
+  }
+  const bandDistances = { "ゆるやか": 0, "中くらい": 0, "急": 0, "とても急": 0 };
+  for (const [spanStart, spanEnd] of runSpans) {
+    for (let i = spanStart; i < spanEnd; i++) {
+      let start = i;
+      while (start > spanStart && cumulative[i] - cumulative[start] < 15) start--;
+      let end = i + 1;
+      while (end < spanEnd && cumulative[end] - cumulative[i + 1] < 15) end++;
+      const window = cumulative[end] - cumulative[start];
+      const drop = elevations[start] - elevations[end];
+      const angle = window > 0 ?
+        Math.atan(Math.max(drop, 0) / window) * 180 / Math.PI : 0;
+      bandDistances[band(angle)] += cumulative[i + 1] - cumulative[i];
+    }
+  }
+  const bandTotal = Object.values(bandDistances).reduce((a, b) => a + b, 0);
+  const shares = {};
+  for (const name of Object.keys(bandDistances)) {
+    shares[name] = bandTotal > 0 ? bandDistances[name] / bandTotal : 0;
+  }
+  return {
+    runCount: runs.length,
+    liftCount,
+    skiDistanceM: runs.reduce((sum, r) => sum + r.distanceM, 0),
+    verticalDropM: runs.reduce((sum, r) => sum + r.drop, 0),
+    longestRun: runs.length ?
+      runs.reduce((a, b) => b.distanceM > a.distanceM ? b : a) : null,
+    steepest,
+    shares,
+  };
+}
+
 function drawProfile(cumulative, elevations, gradients) {
   const svg = document.getElementById("profile");
   const W = 1000, H = 300, ml = 60, mr = 20, mt = 20, mb = 40;
@@ -512,11 +620,17 @@ function downloadShareCard() {
   ctx.fillStyle = "#b8cdd8";
   ctx.font = font(28);
   const hikeMode = currentMode === "hike";
+  const skiMode = currentMode === "ski";
   const hike = hikeMode ?
     analyzeHike(d.cumulative, d.elevations, d.ascent, d.descent) : null;
-  ctx.fillText(hikeMode ? "山の記録" : "峠とコーナーの記録", 60, 140);
+  const ski = skiMode ? analyzeSki(d.cumulative, d.elevations) : null;
+  ctx.fillText(skiMode ? "滑走の記録" :
+    hikeMode ? "山の記録" : "峠とコーナーの記録", 60, 140);
   let badge = null;
-  if (hikeMode) {
+  if (skiMode) {
+    badge = ski.steepest ?
+      "最大斜度" + Math.round(ski.steepest.angle) + "度を滑走！" : null;
+  } else if (hikeMode) {
     badge = hike.summitReached ?
       "標高" + Math.round(hike.summitElevation) + "m 登頂！" :
       "最高点 " + Math.round(Math.max(...d.elevations)) + " m";
@@ -550,7 +664,7 @@ function downloadShareCard() {
   ctx.fill();
   ctx.fillStyle = "#b8cdd8";
   ctx.font = font(24);
-  ctx.fillText(hikeMode ? "斜め上から見た山の形" : "斜め上から見た道の形",
+  ctx.fillText(hikeMode || skiMode ? "斜め上から見た山の形" : "斜め上から見た道の形",
     panel.x + 24, panel.y + 36);
   const meanLat = d.points.reduce((sum, p) => sum + p.lat, 0) / d.points.length;
   const meanLon = d.points.reduce((sum, p) => sum + p.lon, 0) / d.points.length;
@@ -663,7 +777,7 @@ function downloadShareCard() {
     ctx.stroke();
   }
   // 急カーブ・ヘアピンの場所にリングを付ける（地図表示と同じ色）。
-  for (const corner of hikeMode ? [] : d.corners) {
+  for (const corner of hikeMode || skiMode ? [] : d.corners) {
     if (corner.category !== "sharp" && corner.category !== "hairpin") continue;
     let nearest = 0;
     let bestDistance = Infinity;
@@ -747,7 +861,17 @@ function downloadShareCard() {
     ctx.textAlign = "left";
   }
   const hairpins = d.corners.filter((c) => c.category === "hairpin").length;
-  const stats = hikeMode ? [
+  const stats = skiMode ? [
+    ["滑走本数", ski.runCount + " 本"],
+    ["滑った距離", (ski.skiDistanceM / 1000).toFixed(1) + " km"],
+    ["滑り降りた高さ", Math.round(ski.verticalDropM) + " m"],
+    ["一番急な斜面",
+      ski.steepest ? Math.round(ski.steepest.angle) + " 度" : "なし"],
+    ["一番長い1本",
+      ski.longestRun ? (ski.longestRun.distanceM / 1000).toFixed(1) + " km" : "なし"],
+    ["その標高差",
+      ski.longestRun ? Math.round(ski.longestRun.drop) + " m" : "なし"],
+  ] : hikeMode ? [
     ["距離", d.totalKm.toFixed(1) + " km"],
     ["登った高さ", Math.round(d.ascent) + " m"],
     ["下った高さ", Math.round(d.descent) + " m"],
@@ -989,6 +1113,40 @@ function render(name, points, source) {
       hike.fujiCount.toFixed(2) + "個分";
     hikeSummary.textContent = text;
     stats.appendChild(hikeSummary);
+  }
+
+  if (currentMode === "ski") {
+    const ski = analyzeSki(cumulative, elevations);
+    const skiHeading = document.createElement("h3");
+    skiHeading.textContent = "滑走の記録（本数の判定・斜度の区分は目安です）";
+    stats.appendChild(skiHeading);
+    const skiSummary = document.createElement("p");
+    let text;
+    if (ski.runCount === 0) {
+      text = "滑走とみなせる下り区間が見つかりませんでした";
+    } else {
+      text = "滑走 " + ski.runCount + " 本（リフト等 " + ski.liftCount +
+        " 回）· 滑った距離 " + (ski.skiDistanceM / 1000).toFixed(2) +
+        " km · 滑り降りた高さ " + Math.round(ski.verticalDropM) + " m";
+      if (ski.steepest) {
+        text += " · 一番急だった斜面: " + ski.steepest.startKm.toFixed(2) +
+          " km地点から" + Math.round(ski.steepest.distanceM) +
+          " mの間、平均斜度" + Math.round(ski.steepest.angle) +
+          " 度（勾配" + Math.round(ski.steepest.gradient) + " %、" +
+          ski.steepest.level + "の目安）";
+      }
+      text += " · 斜度分布（距離の割合）: " +
+        ["ゆるやか", "中くらい", "急", "とても急"].map((name) =>
+          name + " " + Math.round(ski.shares[name] * 100) + " %").join(" / ");
+      if (ski.longestRun) {
+        text += " · 一番長い1本: " +
+          (ski.longestRun.distanceM / 1000).toFixed(2) + " km、標高差 " +
+          Math.round(ski.longestRun.drop) + " m（平均斜度" +
+          Math.round(ski.longestRun.angle) + " 度）";
+      }
+    }
+    skiSummary.textContent = text;
+    stats.appendChild(skiSummary);
   }
 
   lastRender = { name, points, source };

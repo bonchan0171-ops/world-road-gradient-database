@@ -14,6 +14,7 @@ from .network_route_analysis import NetworkRouteAnalysis
 from .road_network_summary import RoadNetworkSummary
 from .road_network_topology_summary import RoadNetworkTopologySummary
 from .road_statistics import RoadStatistics
+from .ski import SkiRun, SkiSummary, SlopeSection
 
 __all__ = [
     "Climb",
@@ -30,4 +31,7 @@ __all__ = [
     "RoadNetworkSummary",
     "RoadNetworkTopologySummary",
     "RoadStatistics",
+    "SkiRun",
+    "SkiSummary",
+    "SlopeSection",
 ]

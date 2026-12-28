@@ -18,6 +18,7 @@ from xml.sax.saxutils import escape
 from wrgd.analysis.climbs import detect_climbs
 from wrgd.analysis.corners import analyze_corners
 from wrgd.analysis.hike import analyze_hike
+from wrgd.analysis.ski import analyze_ski
 from wrgd.models.corner import CornerSummary
 from wrgd.road.segment import RoadSegment
 
@@ -237,13 +238,16 @@ def _bird_view(
     top = {i: projection.point(i, elevations[i]) for i in indexes}
     ground = {i: projection.ground_point(i) for i in indexes}
 
+    panel_title = (
+        "斜め上から見た山の形"
+        if mode in ("hike", "ski", "snowboard")
+        else "斜め上から見た道の形"
+    )
     parts = [
         f'<rect x="{panel_x:.0f}" y="{panel_y:.0f}" width="{panel_w:.0f}" '
         f'height="{panel_h:.0f}" rx="16" fill="{_PANEL}"/>',
         f'<text x="{panel_x + 24:.0f}" y="{panel_y + 36:.0f}" '
-        f'font-size="24" fill="{_SUBTEXT}">'
-        f'{"斜め上から見た山の形" if mode == "hike" else "斜め上から見た道の形"}'
-        "</text>",
+        f'font-size="24" fill="{_SUBTEXT}">{panel_title}</text>',
     ]
     # 北向きの矢印（回転後の向きに合わせる）。
     north_dx, north_dy = projection.north_arrow()
@@ -296,7 +300,7 @@ def _bird_view(
             f'stroke-width="6" stroke-linecap="round"/>'
         )
     # 急カーブ・ヘアピンの場所にリングを付ける（ビューアの地図と同じ色）。
-    for corner in corners.corners if mode != "hike" else []:
+    for corner in corners.corners if mode not in ("hike", "ski", "snowboard") else []:
         if corner.category not in ("sharp", "hairpin"):
             continue
         elevation = _nearest_elevation(segment, corner.latitude, corner.longitude)
@@ -373,7 +377,8 @@ def build_share_card_svg(segment: RoadSegment, title: str, mode: str = "road") -
     Args:
         segment: 解析済みのルート。
         title: カードに載せるルート名（ファイル名など）。
-        mode: "road"（峠とコーナー）または "hike"（山の記録）。
+        mode: "road"（峠とコーナー）、"hike"（山の記録）、
+            "ski"/"snowboard"（滑走の記録）。
 
     Returns:
         SVG文字列。鳥瞰図（標高で持ち上げた勾配色のリボン、地面への
@@ -388,8 +393,39 @@ def build_share_card_svg(segment: RoadSegment, title: str, mode: str = "road") -
     statistics = segment.statistics()
     corners = analyze_corners(segment.coordinates)
     hike = analyze_hike(segment) if mode == "hike" else None
+    ski = analyze_ski(segment) if mode in ("ski", "snowboard") else None
     badge: str | None
-    if hike is not None:
+    if ski is not None:
+        badge = (
+            f"最大斜度{ski.steepest_slope.average_angle_deg:.0f}度を滑走！"
+            if ski.steepest_slope is not None
+            else None
+        )
+        steepest_slope = (
+            f"{ski.steepest_slope.average_angle_deg:.0f} 度"
+            if ski.steepest_slope is not None
+            else "なし"
+        )
+        longest = (
+            f"{ski.longest_run.distance_m / 1000:.1f} km"
+            if ski.longest_run is not None
+            else "なし"
+        )
+        longest_drop = (
+            f"{ski.longest_run.vertical_drop_m:.0f} m"
+            if ski.longest_run is not None
+            else "なし"
+        )
+        stats = [
+            ("滑走本数", f"{ski.run_count} 本"),
+            ("滑った距離", f"{ski.ski_distance_m / 1000:.1f} km"),
+            ("滑り降りた高さ", f"{ski.vertical_drop_m:.0f} m"),
+            ("一番急な斜面", steepest_slope),
+            ("一番長い1本", longest),
+            ("その標高差", longest_drop),
+        ]
+        subtitle = "滑走の記録"
+    elif hike is not None:
         badge = (
             f"標高{hike.summit_elevation_m:.0f}m 登頂！"
             if hike.summit_reached
