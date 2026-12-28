@@ -21,6 +21,8 @@ table { border-collapse: collapse; margin-top: 8px; }
 th, td { border: 1px solid #ccc; padding: 4px 10px; text-align: right; }
 th { background: #f6f8fa; }
 small { color: #555; }
+#mode { margin: 16px 0 0; font-size: 16px; }
+#mode label { margin-right: 18px; cursor: pointer; }
 #share { display: none; margin-top: 16px; padding: 12px 20px; font-size: 16px;
   border: 0; border-radius: 10px; background: #10222e; color: #fff;
   cursor: pointer; }
@@ -31,7 +33,9 @@ small { color: #555; }
 <h1>WRGD GPX Gradient Viewer</h1>
 <p>Drop a GPX file to see its gradient-colored route, elevation profile,
 climbs, and corners (for motorcycle riders: how many corners, hairpins,
-and how winding the road is). You can also download a share-card image
+and how winding the road is). Switch the mode to 山 (hike) for a
+mountain record: summit check, steep sections, and a course-time
+estimate for hikers. You can also download a share-card image
 (PNG) of the result — a bird's-eye view of the route lifted by its
 elevation and colored by gradient, so the corners and the ups and
 downs show in one picture — to post on social media. Everything runs in your browser; the file
@@ -46,6 +50,10 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 (Copernicus DEM GLO-90).</p>
 </header>
 <main>
+<p id="mode">モード:
+<label><input type="radio" name="mode" value="cycle" checked/> 自転車</label>
+<label><input type="radio" name="mode" value="ride"/> バイク</label>
+<label><input type="radio" name="mode" value="hike"/> 山</label></p>
 <div id="drop">Drop a .gpx file here, or click to choose one</div>
 <input type="file" id="file" accept=".gpx" hidden/>
 <p id="status"></p>
@@ -64,7 +72,12 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 gradient %; HC &ge;100, Cat 1 &ge;60, Cat 2 &ge;40, Cat 3 &ge;20,
 Cat 4 &ge;10). Corner categories are also estimates from the total
 change of direction (gentle 30–60°, medium 60–90°, sharp 90–135°,
-hairpin &ge;135°). Both use the same method as the
+hairpin &ge;135°). In hike mode, a summit is estimated when the
+highest point is mid-route with at least 100 m of climbing before it
+and 50 m of descent after it; steep sections average at least 15 %
+over about 300 m; the course time is a rough estimate (4 km/h on the
+flat plus 1 hour per 300 m of ascent, no breaks). All use the same
+method as the
 <a href="https://github.com/bonchan0171-ops/world-road-gradient-database">WRGD Python library</a>.
 Map data © OpenStreetMap contributors.</small></p>
 </main>
@@ -78,6 +91,14 @@ const errorEl = document.getElementById("error");
 let map = null;
 let routeLayer = null;
 let shareData = null;
+let currentMode = "cycle";
+let lastRender = null;
+for (const radio of document.querySelectorAll('input[name="mode"]')) {
+  radio.addEventListener("change", () => {
+    currentMode = radio.value;
+    if (lastRender) render(lastRender.name, lastRender.points, lastRender.source);
+  });
+}
 
 drop.addEventListener("click", () => fileInput.click());
 drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
@@ -347,6 +368,85 @@ function detectCorners(points, cumulative) {
   return corners;
 }
 
+// Python版 wrgd.analysis.hike と同じ基準（登頂判定・急登・コースタイム）。
+// いずれも目安であり、公式の山頂情報や登山計画の代わりにはならない。
+function analyzeHike(cumulative, elevations, ascent, descent) {
+  let summitIndex = 0;
+  elevations.forEach((e, i) => { if (e > elevations[summitIndex]) summitIndex = i; });
+  const summitElevation = elevations[summitIndex];
+  const climbToSummit = summitElevation -
+    Math.min(...elevations.slice(0, summitIndex + 1));
+  const descentFromSummit = summitElevation -
+    Math.min(...elevations.slice(summitIndex));
+  const summitReached = summitIndex > 0 &&
+    summitIndex < elevations.length - 1 &&
+    climbToSummit >= 100 && descentFromSummit >= 50;
+  // 約300m窓の平均勾配から一番キツい登りと急登区間（15%以上）を求める。
+  const windows = [];
+  let end = 0;
+  for (let start = 0; start < elevations.length - 1; start++) {
+    end = Math.max(end, start + 1);
+    while (end < elevations.length - 1 &&
+        cumulative[end] - cumulative[start] < 300) end++;
+    const distance = cumulative[end] - cumulative[start];
+    if (distance < 100) continue;
+    windows.push([start, end,
+      (elevations[end] - elevations[start]) / distance * 100]);
+  }
+  const section = (start, finish) => ({
+    startKm: cumulative[start] / 1000,
+    distanceM: cumulative[finish] - cumulative[start],
+    gain: elevations[finish] - elevations[start],
+    avg: (elevations[finish] - elevations[start]) /
+      (cumulative[finish] - cumulative[start]) * 100,
+  });
+  let steepest = null;
+  for (const [start, finish, gradient] of windows) {
+    if (gradient > 0 && (!steepest || gradient > steepest.avg)) {
+      steepest = section(start, finish);
+    }
+  }
+  const merged = [];
+  for (const [start, finish, gradient] of windows) {
+    if (gradient < 15) continue;
+    const prev = merged[merged.length - 1];
+    if (prev && start <= prev[1]) prev[1] = Math.max(prev[1], finish);
+    else merged.push([start, finish]);
+  }
+  // つないだ区間全体の平均が15%を下回る場合は端を削る（Python版と同じ）。
+  const steepSections = [];
+  for (let [start, finish] of merged) {
+    while (finish - start > 1 && section(start, finish).avg < 15) {
+      if (section(start + 1, finish).avg >= section(start, finish - 1).avg) {
+        start++;
+      } else finish--;
+    }
+    if (section(start, finish).avg >= 15) {
+      steepSections.push(section(start, finish));
+    }
+  }
+  const distanceM = cumulative[cumulative.length - 1];
+  return {
+    summitReached,
+    summitElevation,
+    summitKm: cumulative[summitIndex] / 1000,
+    steepest,
+    steepSections,
+    courseTimeHours: distanceM / 1000 / 4 + ascent / 300,
+    tokyoTowerCount: ascent / 333,
+    fujiCount: ascent / 3776,
+  };
+}
+
+function formatCourseTime(hours) {
+  const totalMinutes = Math.round(hours * 60);
+  const whole = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (whole && minutes) return "約" + whole + "時間" + minutes + "分";
+  if (whole) return "約" + whole + "時間";
+  return "約" + minutes + "分";
+}
+
 function drawProfile(cumulative, elevations, gradients) {
   const svg = document.getElementById("profile");
   const W = 1000, H = 300, ml = 60, mr = 20, mt = 20, mb = 40;
@@ -411,13 +511,26 @@ function downloadShareCard() {
   ctx.fillText(title.length > 24 ? title.slice(0, 23) + "…" : title, 60, 92);
   ctx.fillStyle = "#b8cdd8";
   ctx.font = font(28);
-  ctx.fillText("峠とコーナーの記録", 60, 140);
-  const categorized = d.climbs.filter((c) => c.category !== "uncategorized");
-  if (categorized.length) {
-    const best = categorized.reduce((a, b) =>
-      (b.distanceKm * b.avg > a.distanceKm * a.avg ? b : a));
-    const label = best.category === "HC" ? "HC級" :
-      best.category.replace("Cat ", "") + "級";
+  const hikeMode = currentMode === "hike";
+  const hike = hikeMode ?
+    analyzeHike(d.cumulative, d.elevations, d.ascent, d.descent) : null;
+  ctx.fillText(hikeMode ? "山の記録" : "峠とコーナーの記録", 60, 140);
+  let badge = null;
+  if (hikeMode) {
+    badge = hike.summitReached ?
+      "標高" + Math.round(hike.summitElevation) + "m 登頂！" :
+      "最高点 " + Math.round(Math.max(...d.elevations)) + " m";
+  } else {
+    const categorized = d.climbs.filter((c) => c.category !== "uncategorized");
+    if (categorized.length) {
+      const best = categorized.reduce((a, b) =>
+        (b.distanceKm * b.avg > a.distanceKm * a.avg ? b : a));
+      const label = best.category === "HC" ? "HC級" :
+        best.category.replace("Cat ", "") + "級";
+      badge = label + "の峠を制覇！";
+    }
+  }
+  if (badge) {
     ctx.fillStyle = "#ffb454";
     ctx.beginPath();
     ctx.roundRect(800, 48, 340, 64, 32);
@@ -425,7 +538,7 @@ function downloadShareCard() {
     ctx.fillStyle = "#10222e";
     ctx.font = font(32, true);
     ctx.textAlign = "center";
-    ctx.fillText(label + "の峠を制覇！", 970, 91);
+    ctx.fillText(badge, 970, 91);
     ctx.textAlign = "left";
   }
   // 鳥瞰図（斜め上から見たルートのリボン）。主方向を横軸に回転させ、
@@ -437,7 +550,8 @@ function downloadShareCard() {
   ctx.fill();
   ctx.fillStyle = "#b8cdd8";
   ctx.font = font(24);
-  ctx.fillText("斜め上から見た道の形", panel.x + 24, panel.y + 36);
+  ctx.fillText(hikeMode ? "斜め上から見た山の形" : "斜め上から見た道の形",
+    panel.x + 24, panel.y + 36);
   const meanLat = d.points.reduce((sum, p) => sum + p.lat, 0) / d.points.length;
   const meanLon = d.points.reduce((sum, p) => sum + p.lon, 0) / d.points.length;
   const lonMeters = 111320 * Math.cos(meanLat * Math.PI / 180);
@@ -549,7 +663,7 @@ function downloadShareCard() {
     ctx.stroke();
   }
   // 急カーブ・ヘアピンの場所にリングを付ける（地図表示と同じ色）。
-  for (const corner of d.corners) {
+  for (const corner of hikeMode ? [] : d.corners) {
     if (corner.category !== "sharp" && corner.category !== "hairpin") continue;
     let nearest = 0;
     let bestDistance = Infinity;
@@ -603,7 +717,8 @@ function downloadShareCard() {
   marker(0, "スタート", "#2ca02c");
   marker(topPoints.length - 1, "ゴール", "#ffffff");
   marker(highestIndex,
-    "一番高い所 " + Math.round(d.elevations[highestIndex]) + " m", "#ffb454");
+    (hikeMode && hike.summitReached ? "山頂 " : "一番高い所 ") +
+      Math.round(d.elevations[highestIndex]) + " m", "#ffb454");
   // 線の色の凡例と高さの強調の注記（パネル下の1行）。
   ctx.fillStyle = "#b8cdd8";
   ctx.font = font(23);
@@ -632,7 +747,15 @@ function downloadShareCard() {
     ctx.textAlign = "left";
   }
   const hairpins = d.corners.filter((c) => c.category === "hairpin").length;
-  const stats = [
+  const stats = hikeMode ? [
+    ["距離", d.totalKm.toFixed(1) + " km"],
+    ["登った高さ", Math.round(d.ascent) + " m"],
+    ["下った高さ", Math.round(d.descent) + " m"],
+    ["最高点", Math.round(Math.max(...d.elevations)) + " m"],
+    ["一番キツい登り",
+      hike.steepest ? "平均" + Math.round(hike.steepest.avg) + " %" : "なし"],
+    ["コースタイム目安", "約" + hike.courseTimeHours.toFixed(1) + "時間"],
+  ] : [
     ["距離", d.totalKm.toFixed(1) + " km"],
     ["登った高さ", Math.round(d.ascent) + " m"],
     ["一番高い所", Math.round(Math.max(...d.elevations)) + " m"],
@@ -646,7 +769,9 @@ function downloadShareCard() {
     ctx.font = font(23);
     ctx.fillText(label, x, 494);
     ctx.fillStyle = "#ffffff";
-    ctx.font = font(46, true);
+    const widthUnits = [...value].reduce(
+      (sum, char) => sum + (char.codePointAt(0) > 0xff ? 1 : 0.55), 0);
+    ctx.font = font(widthUnits <= 3.8 ? 46 : 36, true);
     ctx.fillText(value, x, 544);
   });
   ctx.fillStyle = "#ffb454";
@@ -761,6 +886,7 @@ function render(name, points, source) {
   stats.appendChild(summary);
 
   const climbs = detectClimbs(cumulative, elevations, gradients);
+  if (currentMode === "cycle") {
   const climbHeading = document.createElement("h3");
   climbHeading.textContent = "Climbs (category is an estimate)";
   stats.appendChild(climbHeading);
@@ -791,7 +917,9 @@ function render(name, points, source) {
   }
   stats.appendChild(table);
   }
+  }
 
+  if (currentMode === "ride") {
   const cornerHeading = document.createElement("h3");
   cornerHeading.textContent = "Corners (for riders; category is an estimate)";
   stats.appendChild(cornerHeading);
@@ -831,9 +959,41 @@ function render(name, points, source) {
     }
     stats.appendChild(cornerTable);
   }
+  }
 
-  shareData = { name, totalKm, ascent, cumulative, elevations, gradients,
-    climbs, corners, points };
+  if (currentMode === "hike") {
+    const hike = analyzeHike(cumulative, elevations, ascent, descent);
+    const hikeHeading = document.createElement("h3");
+    hikeHeading.textContent = "山の記録（登頂判定・コースタイムは目安です）";
+    stats.appendChild(hikeHeading);
+    const hikeSummary = document.createElement("p");
+    let text = hike.summitReached ?
+      "登頂！ 標高" + Math.round(hike.summitElevation) + " m（" +
+        hike.summitKm.toFixed(2) + " km地点）" :
+      "最高点 " + Math.round(Math.max(...elevations)) + " m（" +
+        hike.summitKm.toFixed(2) +
+        " km地点）※登って下る形ではないため登頂とは判定していません";
+    text += " · 距離 " + totalKm.toFixed(2) + " km · 登った高さ " +
+      Math.round(ascent) + " m · 下った高さ " + Math.round(descent) +
+      " m · 最低点 " + Math.round(Math.min(...elevations)) + " m";
+    if (hike.steepest) {
+      text += " · 一番キツい登り: " + hike.steepest.startKm.toFixed(2) +
+        " km地点から" + Math.round(hike.steepest.distanceM) + " mの間、平均" +
+        hike.steepest.avg.toFixed(1) + " %の登り";
+    }
+    text += " · 急登区間（平均15 %以上）" + hike.steepSections.length +
+      " か所 · コースタイム目安 " + formatCourseTime(hike.courseTimeHours) +
+      "（平地4 km/h＋登り300 mごとに1時間、休憩なし）" +
+      " · 登った高さは東京タワー（333 m）約" +
+      hike.tokyoTowerCount.toFixed(1) + "個分／富士山（3776 m）約" +
+      hike.fujiCount.toFixed(2) + "個分";
+    hikeSummary.textContent = text;
+    stats.appendChild(hikeSummary);
+  }
+
+  lastRender = { name, points, source };
+  shareData = { name, totalKm, ascent, descent, cumulative, elevations,
+    gradients, climbs, corners, points };
   document.getElementById("share").style.display = "block";
 }
 </script>

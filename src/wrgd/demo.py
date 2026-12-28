@@ -91,7 +91,9 @@ def write_demo_dem(path: Path) -> Path:
     return path
 
 
-def run_demo(output_dir: Path, card_path: Path | None = None) -> DemoResult:
+def run_demo(
+    output_dir: Path, card_path: Path | None = None, mode: str = "road"
+) -> DemoResult:
     """合成データで解析を実行し、PNG・GeoJSON・HTML地図・シェアカードを書き出す。"""
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -119,7 +121,7 @@ def run_demo(output_dir: Path, card_path: Path | None = None) -> DemoResult:
     )
     if card_path is None:
         card_path = output_dir / "share_card.svg"
-    write_share_card(segment, card_path, "デモの峠道（合成データ）")
+    write_share_card(segment, card_path, "デモの峠道（合成データ）", mode=mode)
     return DemoResult(
         segment=segment,
         profile_path=profile_path,
