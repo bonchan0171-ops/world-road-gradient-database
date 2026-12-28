@@ -36,7 +36,12 @@ and how winding the road is). You can also download a share-card image
 elevation and colored by gradient, so the corners and the ups and
 downs show in one picture — to post on social media. Everything runs in your browser; the file
 is not uploaded.
-Elevation comes from the GPX file when present, otherwise from the
+Elevation comes from the GPX file when present. Otherwise, routes in
+Japan use the free elevation tiles from the Geospatial Information
+Authority of Japan (出典: 国土地理院（標高タイル）,
+<a href="https://maps.gsi.go.jp/development/demtile.html">demtile</a>):
+DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
+(about 5 m), then DEM10B (about 10 m). Other routes use the
 <a href="https://open-meteo.com/en/docs/elevation-api">Open-Meteo Elevation API</a>
 (Copernicus DEM GLO-90).</p>
 </header>
@@ -115,6 +120,79 @@ function parseGpx(text) {
   }
   if (points.length < 2) throw new Error("No track points found in this GPX file.");
   return points;
+}
+
+// 国土地理院の標高タイル（出典: 国土地理院）。Python版
+// wrgd.io.gsi_dem と同じ優先順位・デコード仕様。
+const GSI_LEVELS = [
+  { name: "dem1a_png", zoom: 17, label: "DEM1A（航空レーザ測量・約1m）" },
+  { name: "dem5a_png", zoom: 15, label: "DEM5A（航空レーザ測量・約5m）" },
+  { name: "dem_png", zoom: 14, label: "DEM10B（約10m）" },
+];
+
+function gsiTilePixel(lat, lon, zoom) {
+  const scale = 2 ** zoom;
+  const xFloat = (lon + 180) / 360 * scale;
+  const latRad = Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI / 180;
+  const yFloat = (1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2 * scale;
+  const tileX = Math.min(scale - 1, Math.max(0, Math.floor(xFloat)));
+  const tileY = Math.min(scale - 1, Math.max(0, Math.floor(yFloat)));
+  const pixelX = Math.min(255, Math.max(0, Math.floor((xFloat - tileX) * 256)));
+  const pixelY = Math.min(255, Math.max(0, Math.floor((yFloat - tileY) * 256)));
+  return { tileX, tileY, pixelX, pixelY };
+}
+
+function decodeGsiRgb(r, g, b) {
+  let value = (r << 16) + (g << 8) + b;
+  if (value === 1 << 23) return null;
+  if (value > 1 << 23) value -= 1 << 24;
+  return value * 0.01;
+}
+
+async function fetchGsiTile(level, tileX, tileY) {
+  const url = "https://cyberjapandata.gsi.go.jp/xyz/" + level.name + "/" +
+    level.zoom + "/" + tileX + "/" + tileY + ".png";
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  const bitmap = await createImageBitmap(await response.blob());
+  const canvas = document.createElement("canvas");
+  canvas.width = 256; canvas.height = 256;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(bitmap, 0, 0);
+  return context.getImageData(0, 0, 256, 256).data;
+}
+
+// 日本国内のルートだけ国土地理院タイルを試し、使えなければ null。
+async function fetchGsiElevations(points) {
+  const inJapan = points.every((p) =>
+    p.lat >= 20 && p.lat <= 46 && p.lon >= 122 && p.lon <= 154);
+  if (!inJapan) return null;
+  for (const level of GSI_LEVELS) {
+    const needed = new Map();
+    for (const point of points) {
+      const t = gsiTilePixel(point.lat, point.lon, level.zoom);
+      needed.set(t.tileX + "/" + t.tileY, t);
+    }
+    if (needed.size > 512) continue;
+    const tiles = new Map();
+    let missing = false;
+    for (const [key, t] of needed) {
+      const data = await fetchGsiTile(level, t.tileX, t.tileY);
+      if (!data) { missing = true; break; }
+      tiles.set(key, data);
+    }
+    if (missing) continue;
+    const elevations = points.map((point) => {
+      const t = gsiTilePixel(point.lat, point.lon, level.zoom);
+      const data = tiles.get(t.tileX + "/" + t.tileY);
+      const i = (t.pixelY * 256 + t.pixelX) * 4;
+      return decodeGsiRgb(data[i], data[i + 1], data[i + 2]);
+    });
+    if (elevations.every((e) => e !== null)) {
+      return { elevations, label: level.label };
+    }
+  }
+  return null;
 }
 
 async function fetchElevations(points) {
@@ -599,10 +677,16 @@ async function handleFile(file) {
     const withEle = points.filter((p) => p.ele !== null).length;
     let source = "GPX elevation";
     if (withEle < points.length * 0.8) {
-      statusEl.textContent = "Fetching elevation from Open-Meteo …";
-      const elevations = await fetchElevations(points);
-      points.forEach((p, i) => { p.ele = elevations[i]; });
-      source = "Open-Meteo Elevation API (Copernicus DEM GLO-90)";
+      statusEl.textContent = "Fetching elevation …";
+      const gsi = await fetchGsiElevations(points).catch(() => null);
+      if (gsi) {
+        points.forEach((p, i) => { p.ele = gsi.elevations[i]; });
+        source = "国土地理院（標高タイル）" + gsi.label;
+      } else {
+        const elevations = await fetchElevations(points);
+        points.forEach((p, i) => { p.ele = elevations[i]; });
+        source = "Open-Meteo Elevation API (Copernicus DEM GLO-90)";
+      }
     } else {
       // 欠けた標高は直前の値で埋める。
       let last = points.find((p) => p.ele !== null).ele;

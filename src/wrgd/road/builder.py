@@ -1,9 +1,19 @@
 from __future__ import annotations
 
+from typing import Protocol
+
 from wrgd.geometry.distance import calculate_distance
 from wrgd.geometry.gradient import calculate_gradient
-from wrgd.io.dem_loader import DEMLoader
 from wrgd.road.segment import RoadSegment
+
+
+class ElevationProvider(Protocol):
+    """緯度経度から標高を返すローダーの共通インターフェース。"""
+
+    def get_elevation(self, lat: float, lon: float) -> float:
+        """標高（m）を返す。"""
+        ...
+
 
 Coordinate = tuple[float, float]
 Coordinates = list[Coordinate]
@@ -12,13 +22,13 @@ Coordinates = list[Coordinate]
 class RoadSegmentBuilder:
     """Build a RoadSegment from a sequence of coordinates."""
 
-    def __init__(self, dem_loader: DEMLoader) -> None:
+    def __init__(self, dem_loader: ElevationProvider) -> None:
         """
         Initialize the builder.
 
         Parameters
         ----------
-        dem_loader : DEMLoader
+        dem_loader : ElevationProvider
             DEM loader used to retrieve elevation values.
         """
         self._dem_loader = dem_loader

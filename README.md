@@ -85,7 +85,8 @@ WRGD currently supports:
   left/right, winding corners per km; category is an estimate)
 - Share-card image of your result (distance, ascent, corners, hairpins,
   climb badge, bird's-eye view of the route) to post on social media
-- Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30)
+- Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30),
+  or `--dem gsi` for Japan (GSI elevation tiles, about 1 m)
 - Browser GPX gradient viewer (no install, drag & drop)
 - DEM (GeoTIFF) loading
 - Elevation lookup from latitude and longitude
@@ -129,6 +130,19 @@ pip install wrgd
 wrgd analyze --route ride.gpx --dem auto
 ```
 
+For routes in Japan, `--dem gsi` uses the free elevation tiles from
+the Geospatial Information Authority of Japan （出典：国土地理院
+（標高タイル）, https://maps.gsi.go.jp/development/demtile.html):
+DEM1A (airborne laser survey, about 1 m) where available, falling
+back to DEM5A (about 5 m) and then DEM10B (about 10 m, nationwide).
+Only the tiles along the route are downloaded and cached; the report
+names the dataset actually used. That makes gradients in Japan much
+closer to measured values than the 30 m Copernicus DEM:
+
+```bash
+wrgd analyze --route ride.gpx --dem gsi
+```
+
 The report includes detected climbs with Tour de France-style categories
 (HC / Cat 1-4). Categories are estimates from
 `score = length (km) × average gradient (%)`
@@ -161,8 +175,10 @@ In Python: `from wrgd.visualization import write_share_card`.
 
 Prefer no install? Open the
 [GPX gradient viewer](https://bonchan0171-ops.github.io/world-road-gradient-database/viewer/)
-and drop a GPX file. Elevation comes from the GPX file when present,
-otherwise from the Open-Meteo Elevation API (Copernicus DEM GLO-90).
+and drop a GPX file. Elevation comes from the GPX file when present.
+Otherwise, routes in Japan use the GSI elevation tiles above
+（出典：国土地理院（標高タイル）), and other routes use the
+Open-Meteo Elevation API (Copernicus DEM GLO-90).
 
 DEM data: Copernicus DEM GLO-30, © DLR e.V. 2010-2014 and
 © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS
