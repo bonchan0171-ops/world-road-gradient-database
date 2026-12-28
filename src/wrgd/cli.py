@@ -13,6 +13,7 @@ from wrgd.analysis.corners import analyze_corners
 from wrgd.analysis.difficulty import calculate_difficulty
 from wrgd.analysis.hike import analyze_hike, format_course_time
 from wrgd.analysis.score import calculate_score
+from wrgd.analysis.ski import SLOPE_BANDS, analyze_ski
 from wrgd.app import (
     analyze_network_route,
     load_route,
@@ -175,6 +176,40 @@ def print_hike(road_segment: RoadSegment) -> None:
     )
 
 
+def print_ski(road_segment: RoadSegment) -> None:
+    """滑走の記録（スキー／スノーボード向け）を表示する。判定・区分は目安。"""
+    ski = analyze_ski(road_segment)
+    print()
+    print("滑走の記録（本数の判定・斜度の区分は目安です）:")
+    if ski.run_count == 0:
+        print("  滑走とみなせる下り区間が見つかりませんでした")
+        return
+    print(
+        f"  滑走 {ski.run_count} 本（リフト等 {ski.lift_count} 回）/ "
+        f"滑った距離 {ski.ski_distance_m / 1000:.2f} km / "
+        f"滑り降りた高さ {ski.vertical_drop_m:.0f} m"
+    )
+    if ski.steepest_slope is not None:
+        steepest = ski.steepest_slope
+        print(
+            f"  一番急だった斜面: {steepest.start_distance_m / 1000:.2f} km地点から"
+            f"{steepest.distance_m:.0f} mの間、"
+            f"平均斜度{steepest.average_angle_deg:.0f} 度"
+            f"（勾配{steepest.average_gradient_pct:.0f} %、{steepest.level}の目安）"
+        )
+    shares = " / ".join(
+        f"{band} {ski.slope_shares[band] * 100:.0f} %" for band in SLOPE_BANDS
+    )
+    print(f"  斜度分布（距離の割合）: {shares}")
+    if ski.longest_run is not None:
+        longest = ski.longest_run
+        print(
+            f"  一番長い1本: {longest.distance_m / 1000:.2f} km、"
+            f"標高差 {longest.vertical_drop_m:.0f} m"
+            f"（平均斜度{longest.average_angle_deg:.0f} 度）"
+        )
+
+
 def run_demo_command(args: argparse.Namespace) -> None:
     """合成データによるゼロセットアップデモを実行する。"""
     result = run_demo(Path(args.output_dir), card_path=args.share_card, mode=args.mode)
@@ -192,6 +227,8 @@ def run_demo_command(args: argparse.Namespace) -> None:
     print(f"Evaluation Score  : {score:.1f}")
     if args.mode == "hike":
         print_hike(result.segment)
+    elif args.mode in ("ski", "snowboard"):
+        print_ski(result.segment)
     else:
         print_climbs(result.segment)
         print_corners(result.segment)
@@ -512,12 +549,13 @@ def main() -> None:
 
     analyze.add_argument(
         "--mode",
-        choices=["road", "hike"],
+        choices=["road", "hike", "ski", "snowboard"],
         default="road",
         help=(
             "'hike' for a hiker's mountain record (summit check, steep "
-            "sections, course-time estimate); default 'road' "
-            "(climbs and corners)"
+            "sections, course-time estimate), 'ski'/'snowboard' for a run "
+            "record (run count, steepest slope in degrees); default "
+            "'road' (climbs and corners)"
         ),
     )
 
@@ -551,9 +589,9 @@ def main() -> None:
     )
     demo_parser.add_argument(
         "--mode",
-        choices=["road", "hike"],
+        choices=["road", "hike", "ski", "snowboard"],
         default="road",
-        help="'hike' to show the demo as a mountain record",
+        help="'hike' for a mountain record, 'ski'/'snowboard' for a run record",
     )
     demo_parser.add_argument(
         "--output-dir",
@@ -588,8 +626,8 @@ def main() -> None:
         print("Error: Network Route filters cannot be used with --route.")
         return
 
-    if args.mode == "hike" and args.network:
-        print("Error: --mode hike is only available with --route.")
+    if args.mode in ("hike", "ski", "snowboard") and args.network:
+        print(f"Error: --mode {args.mode} is only available with --route.")
         return
 
     if args.share_card and args.network:
@@ -702,6 +740,8 @@ def main() -> None:
         print(f"Evaluation Score  : {score:.1f}")
         if args.mode == "hike":
             print_hike(road_segment)
+        elif args.mode in ("ski", "snowboard"):
+            print_ski(road_segment)
         else:
             print_climbs(road_segment)
             print_corners(road_segment)

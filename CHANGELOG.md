@@ -7,6 +7,23 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.11.0 - 2026-12-28
+
+### Added
+
+- Ski/snowboard mode for skiers and snowboarders: `--mode ski`
+  (alias `--mode snowboard`) on `wrgd analyze` (and `wrgd demo`)
+  reports a run record （滑走の記録） — runs separated from lifts
+  (estimate: split where elevation reverses by 10 m or more, count
+  descents of at least 30 m over at least 100 m), run and lift
+  counts, total ski distance, total vertical drop, the steepest
+  slope (steepest average over about 100 m, in degrees and percent,
+  with a beginner/intermediate/advanced guide of under 20° /
+  20–30° / 30° or more), the slope distribution by distance, and
+  the longest run. The share card gets a run-record version
+  ("最大斜度◯度を滑走！" badge), and the browser viewer gains a
+  スキー/スノボ mode. In Python: `wrgd.analysis.analyze_ski`.
+
 ## v1.10.0 - 2026-12-28
 
 ### Added

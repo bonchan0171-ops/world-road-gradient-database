@@ -5,6 +5,7 @@ from .corners import analyze_corners, categorize_corner, detect_corners
 from .difficulty import calculate_difficulty
 from .hike import analyze_hike, estimate_course_time_hours, format_course_time
 from .score import calculate_score
+from .ski import analyze_ski, slope_level
 from .statistics import calculate_statistics
 
 __all__ = [
@@ -19,5 +20,7 @@ __all__ = [
     "estimate_course_time_hours",
     "format_course_time",
     "calculate_score",
+    "analyze_ski",
+    "slope_level",
     "calculate_statistics",
 ]

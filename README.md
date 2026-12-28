@@ -69,6 +69,7 @@ This project is a good fit for:
 
 - 🚴 Cycling route analysis
 - 🥾 Hiking and mountain records
+- ⛷ Ski and snowboard run records
 - 🚗 Navigation and route planning
 - 🚛 Logistics optimization
 - 🗺 GIS and terrain analysis
@@ -87,6 +88,9 @@ WRGD currently supports:
 - Hike mode (`--mode hike`) for hikers: summit check, total ascent and
   descent, steepest section, course-time estimate, and a fun
   "how many Tokyo Towers / Mt. Fujis did you climb?" conversion
+- Ski/snowboard mode (`--mode ski`, alias `--mode snowboard`): run
+  count separated from lifts, total ski distance and vertical drop,
+  steepest slope in degrees, and slope distribution
 - Share-card image of your result (distance, ascent, corners, hairpins,
   climb badge, bird's-eye view of the route) to post on social media
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30),
@@ -178,10 +182,33 @@ it and 50 m of descent after it. For fun, your total climb is also
 converted into Tokyo Towers (333 m) and Mt. Fujis (3776 m):
 "you climbed about 1.8 Tokyo Towers". In Python:
 `from wrgd.analysis import analyze_hike`. The browser viewer has a
-mode switch （自転車 / バイク / 山） with the same mountain record.
+mode switch （自転車 / バイク / 山 / スキー/スノボ） with the same mountain record.
 
 ```bash
 wrgd analyze --route hike.gpx --dem gsi --mode hike --share-card card.svg
+```
+
+Skiers and snowboarders get a run record instead: add `--mode ski`
+(or `--mode snowboard`) and the report separates downhill runs from
+lifts, then tells you how many runs you took, how far you rode, how
+much vertical you dropped in total, and how steep the steepest slope
+was. Ski slopes are usually described by angle, so the steepest slope
+is shown in degrees (and percent): the steepest average over about
+100 m, with a rough level guide — under 20° beginner, 20–30°
+intermediate, 30° or more advanced. That guide is an estimate
+informed by course guides such as the unofficial Hakuba Happo-One
+course guide (https://www.hakuba-happo-one.com/courses/, checked
+2026-12), where beginner courses top out around 18–20° and advanced
+ones run 31–37°; it is not an official rating. Runs are estimated by
+splitting the track where the elevation reverses by 10 m or more and
+counting descents of at least 30 m over at least 100 m; ascents count
+as lifts. The slope distribution （ゆるやか / 中くらい / 急 /
+とても急） shows what share of your riding distance fell in each
+angle band. In Python: `from wrgd.analysis import analyze_ski`. The
+browser viewer has a スキー/スノボ mode with the same run record.
+
+```bash
+wrgd analyze --route ski.gpx --dem gsi --mode ski --share-card card.svg
 ```
 
 Want to show off the ride? Make a share card: one picture whose hero is
@@ -196,7 +223,10 @@ Ready to post on X or anywhere else. The browser
 viewer downloads it as a PNG; from the CLI, add `--share-card card.svg`.
 In hike mode the card becomes a mountain record instead: a
 "標高◯◯m 登頂！" (summit!) badge, distance, ascent, descent, highest
-point, steepest section, and the course-time estimate
+point, steepest section, and the course-time estimate. In
+ski/snowboard mode it becomes a run record: a "最大斜度◯度を滑走！"
+(steepest slope ridden!) badge, run count, ski distance, vertical
+drop, steepest slope, and your longest run
 to `wrgd analyze` (the demo writes `share_card.svg` automatically).
 In Python: `from wrgd.visualization import write_share_card`.
 
