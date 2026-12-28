@@ -11,6 +11,7 @@ import rasterio.errors
 from wrgd.analysis.climbs import detect_climbs
 from wrgd.analysis.corners import analyze_corners
 from wrgd.analysis.difficulty import calculate_difficulty
+from wrgd.analysis.hike import analyze_hike, format_course_time
 from wrgd.analysis.score import calculate_score
 from wrgd.app import (
     analyze_network_route,
@@ -133,9 +134,50 @@ def print_corners(road_segment: RoadSegment) -> None:
         print(f"  ... and {len(notable) - 20} more sharp/hairpin corners")
 
 
+def print_hike(road_segment: RoadSegment) -> None:
+    """山の記録（ハイカー向け）を表示する。判定・推定は目安。"""
+    hike = analyze_hike(road_segment)
+    print()
+    print("山の記録（登頂判定・コースタイムは目安です）:")
+    if hike.summit_reached:
+        print(
+            f"  登頂！ 標高{hike.summit_elevation_m:.0f} m"
+            f"（{hike.summit_distance_m / 1000:.2f} km地点、"
+            f"緯度{hike.summit_latitude:.5f}・経度{hike.summit_longitude:.5f}）"
+        )
+    else:
+        print(
+            f"  最高点 {hike.highest_elevation_m:.0f} m"
+            f"（{hike.summit_distance_m / 1000:.2f} km地点）"
+            " ※登って下る形ではないため登頂とは判定していません"
+        )
+    print(
+        f"  距離 {hike.distance_m / 1000:.2f} km / "
+        f"登った高さ {hike.ascent_m:.0f} m / "
+        f"下った高さ {hike.descent_m:.0f} m / "
+        f"最低点 {hike.lowest_elevation_m:.0f} m"
+    )
+    if hike.steepest_section is not None:
+        steepest = hike.steepest_section
+        print(
+            f"  一番キツい登り: {steepest.start_distance_m / 1000:.2f} km地点から"
+            f"{steepest.distance_m:.0f} mの間、"
+            f"平均{steepest.average_gradient_pct:.1f} %の登り"
+        )
+    print(f"  急登区間（平均15 %以上）: {len(hike.steep_sections)} か所")
+    print(
+        f"  コースタイム目安: {format_course_time(hike.course_time_hours)}"
+        "（平地4 km/h＋登り300 mごとに1時間、休憩なし）"
+    )
+    print(
+        f"  登った高さは東京タワー（333 m）約{hike.tokyo_tower_count:.1f}個分"
+        f"／富士山（3776 m）約{hike.fuji_count:.2f}個分"
+    )
+
+
 def run_demo_command(args: argparse.Namespace) -> None:
     """合成データによるゼロセットアップデモを実行する。"""
-    result = run_demo(Path(args.output_dir), card_path=args.share_card)
+    result = run_demo(Path(args.output_dir), card_path=args.share_card, mode=args.mode)
     statistics = result.segment.statistics()
     difficulty = calculate_difficulty(statistics)
     score = calculate_score(statistics)
@@ -148,8 +190,11 @@ def run_demo_command(args: argparse.Namespace) -> None:
     print(f"Difficulty        : {difficulty.name}")
     print(f"Difficulty Level  : {difficulty.level}")
     print(f"Evaluation Score  : {score:.1f}")
-    print_climbs(result.segment)
-    print_corners(result.segment)
+    if args.mode == "hike":
+        print_hike(result.segment)
+    else:
+        print_climbs(result.segment)
+        print_corners(result.segment)
     print()
     print(f"Elevation profile : {result.profile_path}")
     print(f"Segments GeoJSON  : {result.geojson_path}")
@@ -466,6 +511,17 @@ def main() -> None:
     )
 
     analyze.add_argument(
+        "--mode",
+        choices=["road", "hike"],
+        default="road",
+        help=(
+            "'hike' for a hiker's mountain record (summit check, steep "
+            "sections, course-time estimate); default 'road' "
+            "(climbs and corners)"
+        ),
+    )
+
+    analyze.add_argument(
         "--gpkg",
         type=Path,
         help="Optional output GeoPackage path for road segments",
@@ -492,6 +548,12 @@ def main() -> None:
         "--share-card",
         type=Path,
         help="SVG share-card path (default: <output-dir>/share_card.svg)",
+    )
+    demo_parser.add_argument(
+        "--mode",
+        choices=["road", "hike"],
+        default="road",
+        help="'hike' to show the demo as a mountain record",
     )
     demo_parser.add_argument(
         "--output-dir",
@@ -524,6 +586,10 @@ def main() -> None:
         args.avoid_bridges or args.avoid_tunnels or args.road_types is not None
     ):
         print("Error: Network Route filters cannot be used with --route.")
+        return
+
+    if args.mode == "hike" and args.network:
+        print("Error: --mode hike is only available with --route.")
         return
 
     if args.share_card and args.network:
@@ -634,10 +700,15 @@ def main() -> None:
         print(f"Difficulty        : {difficulty.name}")
         print(f"Difficulty Level  : {difficulty.level}")
         print(f"Evaluation Score  : {score:.1f}")
-        print_climbs(road_segment)
-        print_corners(road_segment)
+        if args.mode == "hike":
+            print_hike(road_segment)
+        else:
+            print_climbs(road_segment)
+            print_corners(road_segment)
         if args.share_card:
-            write_share_card(road_segment, args.share_card, route_file.stem)
+            write_share_card(
+                road_segment, args.share_card, route_file.stem, mode=args.mode
+            )
             print(f"Share card (SVG)  : {args.share_card}")
     except (ValueError, RuntimeError, rasterio.errors.RasterioIOError) as error:
         print(f"Error: {error}")

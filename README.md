@@ -68,6 +68,7 @@ It reads a route file in GPX or GeoJSON format, loads a GeoTIFF DEM, and calcula
 This project is a good fit for:
 
 - 🚴 Cycling route analysis
+- 🥾 Hiking and mountain records
 - 🚗 Navigation and route planning
 - 🚛 Logistics optimization
 - 🗺 GIS and terrain analysis
@@ -83,6 +84,9 @@ WRGD currently supports:
 - Climb detection with Tour de France-style categories (HC / Cat 1-4, estimate)
 - Corner detection for motorcycle riders (corner count, hairpins,
   left/right, winding corners per km; category is an estimate)
+- Hike mode (`--mode hike`) for hikers: summit check, total ascent and
+  descent, steepest section, course-time estimate, and a fun
+  "how many Tokyo Towers / Mt. Fujis did you climb?" conversion
 - Share-card image of your result (distance, ascent, corners, hairpins,
   climb badge, bird's-eye view of the route) to post on social media
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30),
@@ -160,6 +164,26 @@ In Python: `from wrgd.analysis import analyze_corners`. The browser
 viewer shows the same corner summary and marks sharp and hairpin
 corners on the map.
 
+Hikers get a mountain record instead: add `--mode hike` and the
+report tells you whether you reached the top （登頂！), how much you
+climbed and descended in total, where the steepest part was
+("from 1.20 km, 300 m at an average of 18 %"), how many steep
+sections (average 15 % or more over about 300 m) there were, and a
+course-time estimate. The estimate uses the classic rule of thumb —
+4 km/h on the flat plus 1 hour for every 300 m of climbing, breaks
+not included — so treat it as a rough guide, not a hiking plan.
+The summit check is also an estimate: the highest point counts as a
+summit when it is mid-route, with at least 100 m of climbing before
+it and 50 m of descent after it. For fun, your total climb is also
+converted into Tokyo Towers (333 m) and Mt. Fujis (3776 m):
+"you climbed about 1.8 Tokyo Towers". In Python:
+`from wrgd.analysis import analyze_hike`. The browser viewer has a
+mode switch （自転車 / バイク / 山） with the same mountain record.
+
+```bash
+wrgd analyze --route hike.gpx --dem gsi --mode hike --share-card card.svg
+```
+
 Want to show off the ride? Make a share card: one picture whose hero is
 a bird's-eye view of the route — the winding shape lifted by its
 elevation into a ribbon, colored by how steep each part is, with start,
@@ -169,7 +193,10 @@ card says by how much). Plus a plain-language color legend, the
 distance, how high you climbed, the steepest gradient, corner and
 hairpin counts, and a badge for the climb category you conquered.
 Ready to post on X or anywhere else. The browser
-viewer downloads it as a PNG; from the CLI, add `--share-card card.svg`
+viewer downloads it as a PNG; from the CLI, add `--share-card card.svg`.
+In hike mode the card becomes a mountain record instead: a
+"標高◯◯m 登頂！" (summit!) badge, distance, ascent, descent, highest
+point, steepest section, and the course-time estimate
 to `wrgd analyze` (the demo writes `share_card.svg` automatically).
 In Python: `from wrgd.visualization import write_share_card`.
 

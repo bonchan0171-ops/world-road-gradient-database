@@ -6,6 +6,7 @@ from .climb import Climb
 from .coordinate import Coordinate
 from .corner import Corner, CornerSummary
 from .difficulty import DifficultyLevel
+from .hike import HikeSummary, SteepSection
 from .network_edge import NetworkEdge
 from .network_node import NetworkNode
 from .network_path import NetworkPath
@@ -20,6 +21,8 @@ __all__ = [
     "Corner",
     "CornerSummary",
     "DifficultyLevel",
+    "HikeSummary",
+    "SteepSection",
     "NetworkEdge",
     "NetworkNode",
     "NetworkPath",

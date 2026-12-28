@@ -7,6 +7,25 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.10.0 - 2026-12-28
+
+### Added
+
+- Hike mode for hikers: `--mode hike` on `wrgd analyze` (and
+  `wrgd demo`) reports a mountain record — summit check (estimate:
+  highest point mid-route, at least 100 m of climbing before it and
+  50 m of descent after it), total ascent/descent, distance, highest
+  and lowest points, the steepest section and the number of steep
+  sections (average 15 % or more over about 300 m), a course-time
+  estimate (classic rule of thumb: 4 km/h on the flat plus 1 hour
+  per 300 m of ascent, breaks not included), and a conversion of the
+  total climb into Tokyo Towers (333 m) and Mt. Fujis (3776 m).
+  The share card gets a mountain version too ("標高◯◯m 登頂！"
+  badge, ascent/descent, steepest section, course-time estimate),
+  and the browser viewer gains a mode switch （自転車 / バイク / 山）
+  that switches the report and the PNG share card. In Python:
+  `wrgd.analysis.analyze_hike`.
+
 ## v1.9.0 - 2026-12-28
 
 ### Added

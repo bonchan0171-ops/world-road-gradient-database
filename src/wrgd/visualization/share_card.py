@@ -17,6 +17,7 @@ from xml.sax.saxutils import escape
 
 from wrgd.analysis.climbs import detect_climbs
 from wrgd.analysis.corners import analyze_corners
+from wrgd.analysis.hike import analyze_hike
 from wrgd.models.corner import CornerSummary
 from wrgd.road.segment import RoadSegment
 
@@ -218,7 +219,12 @@ def _nearest_elevation(
     return float(segment.elevations[index])
 
 
-def _bird_view(segment: RoadSegment, corners: CornerSummary) -> tuple[str, float]:
+def _bird_view(
+    segment: RoadSegment,
+    corners: CornerSummary,
+    mode: str = "road",
+    summit_reached: bool = False,
+) -> tuple[str, float]:
     """鳥瞰図のSVG断片と高さの強調倍率を返す。"""
     panel_x, panel_y, panel_w, panel_h = _PANEL_RECT
     projection = _BirdProjection(segment.coordinates, segment.elevations)
@@ -235,7 +241,9 @@ def _bird_view(segment: RoadSegment, corners: CornerSummary) -> tuple[str, float
         f'<rect x="{panel_x:.0f}" y="{panel_y:.0f}" width="{panel_w:.0f}" '
         f'height="{panel_h:.0f}" rx="16" fill="{_PANEL}"/>',
         f'<text x="{panel_x + 24:.0f}" y="{panel_y + 36:.0f}" '
-        f'font-size="24" fill="{_SUBTEXT}">斜め上から見た道の形</text>',
+        f'font-size="24" fill="{_SUBTEXT}">'
+        f'{"斜め上から見た山の形" if mode == "hike" else "斜め上から見た道の形"}'
+        "</text>",
     ]
     # 北向きの矢印（回転後の向きに合わせる）。
     north_dx, north_dy = projection.north_arrow()
@@ -288,7 +296,7 @@ def _bird_view(segment: RoadSegment, corners: CornerSummary) -> tuple[str, float
             f'stroke-width="6" stroke-linecap="round"/>'
         )
     # 急カーブ・ヘアピンの場所にリングを付ける（ビューアの地図と同じ色）。
-    for corner in corners.corners:
+    for corner in corners.corners if mode != "hike" else []:
         if corner.category not in ("sharp", "hairpin"):
             continue
         elevation = _nearest_elevation(segment, corner.latitude, corner.longitude)
@@ -304,7 +312,12 @@ def _bird_view(segment: RoadSegment, corners: CornerSummary) -> tuple[str, float
     for index, label, fill in (
         (0, "スタート", "#2ca02c"),
         (len(elevations) - 1, "ゴール", "#ffffff"),
-        (highest_index, f"一番高い所 {elevations[highest_index]:.0f} m", _ACCENT),
+        (
+            highest_index,
+            f"{"山頂" if summit_reached else "一番高い所"} "
+            f"{elevations[highest_index]:.0f} m",
+            _ACCENT,
+        ),
     ):
         x, y = projection.point(index, elevations[index])
         gx, gy = projection.ground_point(index)
@@ -343,20 +356,24 @@ def _legend_row(exaggeration: float) -> str:
 
 def _stat_box(x: float, label: str, value: str) -> str:
     """数値1件分の表示（ラベル＋大きな数字）を返す。"""
+    # 長い値（例: 約2.5時間）は隣の枠にはみ出さないよう小さくする。
+    width_units = sum(1.0 if ord(char) > 0xFF else 0.55 for char in value)
+    font_size = 46 if width_units <= 3.8 else 36
     return (
         f'<text x="{x:.0f}" y="494" font-size="23" fill="{_SUBTEXT}">'
         f"{escape(label)}</text>"
-        f'<text x="{x:.0f}" y="544" font-size="46" font-weight="bold" '
+        f'<text x="{x:.0f}" y="544" font-size="{font_size}" font-weight="bold" '
         f'fill="{_TEXT}">{escape(value)}</text>'
     )
 
 
-def build_share_card_svg(segment: RoadSegment, title: str) -> str:
+def build_share_card_svg(segment: RoadSegment, title: str, mode: str = "road") -> str:
     """解析結果のシェアカード（1200×630 SVG文字列）を生成する。
 
     Args:
         segment: 解析済みのルート。
         title: カードに載せるルート名（ファイル名など）。
+        mode: "road"（峠とコーナー）または "hike"（山の記録）。
 
     Returns:
         SVG文字列。鳥瞰図（標高で持ち上げた勾配色のリボン、地面への
@@ -370,17 +387,45 @@ def build_share_card_svg(segment: RoadSegment, title: str) -> str:
         raise ValueError("share card needs at least 2 points.")
     statistics = segment.statistics()
     corners = analyze_corners(segment.coordinates)
-    badge = _climb_badge(segment)
-    bird_svg, exaggeration = _bird_view(segment, corners)
-
-    stats = [
-        ("距離", f"{statistics.distance / 1000:.1f} km"),
-        ("登った高さ", f"{statistics.ascent:.0f} m"),
-        ("一番高い所", f"{statistics.highest_elevation:.0f} m"),
-        ("坂のキツさ 最大", f"{statistics.max_gradient:.1f} %"),
-        ("コーナー", f"{corners.total_count} 個"),
-        ("ヘアピン", f"{corners.hairpin_count} 個"),
-    ]
+    hike = analyze_hike(segment) if mode == "hike" else None
+    badge: str | None
+    if hike is not None:
+        badge = (
+            f"標高{hike.summit_elevation_m:.0f}m 登頂！"
+            if hike.summit_reached
+            else f"最高点 {hike.highest_elevation_m:.0f} m"
+        )
+        steepest = (
+            f"平均{hike.steepest_section.average_gradient_pct:.0f} %"
+            if hike.steepest_section is not None
+            else "なし"
+        )
+        stats = [
+            ("距離", f"{hike.distance_m / 1000:.1f} km"),
+            ("登った高さ", f"{hike.ascent_m:.0f} m"),
+            ("下った高さ", f"{hike.descent_m:.0f} m"),
+            ("最高点", f"{hike.highest_elevation_m:.0f} m"),
+            ("一番キツい登り", steepest),
+            ("コースタイム目安", f"約{hike.course_time_hours:.1f}時間"),
+        ]
+        subtitle = "山の記録"
+    else:
+        badge = _climb_badge(segment)
+        stats = [
+            ("距離", f"{statistics.distance / 1000:.1f} km"),
+            ("登った高さ", f"{statistics.ascent:.0f} m"),
+            ("一番高い所", f"{statistics.highest_elevation:.0f} m"),
+            ("坂のキツさ 最大", f"{statistics.max_gradient:.1f} %"),
+            ("コーナー", f"{corners.total_count} 個"),
+            ("ヘアピン", f"{corners.hairpin_count} 個"),
+        ]
+        subtitle = "峠とコーナーの記録"
+    bird_svg, exaggeration = _bird_view(
+        segment,
+        corners,
+        mode=mode,
+        summit_reached=bool(hike and hike.summit_reached),
+    )
     stat_svg = "\n".join(
         _stat_box(60 + index * 182, label, value)
         for index, (label, value) in enumerate(stats)
@@ -403,7 +448,7 @@ font-family="'Hiragino Sans', 'Noto Sans JP', 'Noto Sans CJK JP', \
 <text x="60" y="92" font-size="54" font-weight="bold" fill="{_TEXT}">\
 {escape(display_title)}</text>
 <text x="60" y="140" font-size="28" fill="{_SUBTEXT}">\
-峠とコーナーの記録</text>
+{escape(subtitle)}</text>
 {badge_svg}
 {bird_svg}
 {_legend_row(exaggeration)}
@@ -416,8 +461,10 @@ WRGD</text>
 """
 
 
-def write_share_card(segment: RoadSegment, path: Path, title: str) -> Path:
+def write_share_card(
+    segment: RoadSegment, path: Path, title: str, mode: str = "road"
+) -> Path:
     """シェアカードSVGをファイルに書き出す。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(build_share_card_svg(segment, title), encoding="utf-8")
+    path.write_text(build_share_card_svg(segment, title, mode=mode), encoding="utf-8")
     return path
