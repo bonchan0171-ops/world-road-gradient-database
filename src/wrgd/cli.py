@@ -31,6 +31,8 @@ from wrgd.io.dem_fetch import bounds_for_coordinates, fetch_dem
 from wrgd.io.dem_loader import DEMLoader
 from wrgd.io.geojson_writer import GeoJSONWriter
 from wrgd.io.gpkg_writer import GeoPackageWriter
+from wrgd.io.gsi_dem import ATTRIBUTION as GSI_ATTRIBUTION
+from wrgd.io.gsi_dem import GSIDEMLoader
 from wrgd.io.json_writer import write_json
 from wrgd.network import (
     OSMReader,
@@ -408,8 +410,10 @@ def main() -> None:
     analyze.add_argument(
         "--dem",
         help=(
-            "DEM file (.tif) or 'auto' to download Copernicus DEM GLO-30 "
-            "tiles for the route area; required with --route"
+            "DEM file (.tif), 'auto' to download Copernicus DEM GLO-30 "
+            "tiles, or 'gsi' to use GSI (Geospatial Information Authority "
+            "of Japan) elevation tiles (DEM1A about 1 m where available); "
+            "required with --route"
         ),
     )
 
@@ -417,7 +421,7 @@ def main() -> None:
         "--dem-cache",
         type=Path,
         default=Path.home() / ".cache" / "wrgd" / "dem",
-        help="Cache directory for --dem auto (default: ~/.cache/wrgd/dem)",
+        help="Cache directory for --dem auto/gsi (default: ~/.cache/wrgd/dem)",
     )
 
     analyze.add_argument(
@@ -547,7 +551,7 @@ def main() -> None:
         )
         return
 
-    if args.dem != "auto" and not dem_file.exists():
+    if args.dem not in ("auto", "gsi") and not dem_file.exists():
         print(f"Error: DEM file not found: {dem_file}")
         return
 
@@ -555,15 +559,29 @@ def main() -> None:
         coordinates = load_route(route_file)
         builder_coordinates = to_builder_coordinates(coordinates)
 
+        dem_label = str(dem_file)
         if args.dem == "auto":
             print("Downloading Copernicus DEM GLO-30 tiles (cached)...")
             dem_file = fetch_dem(
                 bounds_for_coordinates(builder_coordinates),
                 args.dem_cache,
             )
+            dem_label = str(dem_file)
 
-        dem_loader = DEMLoader(dem_file)
-        dem_loader.load()
+        dem_loader: DEMLoader | GSIDEMLoader
+        if args.dem == "gsi":
+            print("Downloading GSI elevation tiles (cached)...")
+            gsi_loader = GSIDEMLoader(args.dem_cache)
+            gsi_loader.prepare(builder_coordinates)
+            dem_loader = gsi_loader
+            dem_label = (
+                f"GSI elevation tiles: {gsi_loader.source_label} "
+                f"({gsi_loader.tile_count} tiles)"
+            )
+        else:
+            file_loader = DEMLoader(dem_file)
+            file_loader.load()
+            dem_loader = file_loader
 
         road_segment = RoadSegmentBuilder(dem_loader).build(builder_coordinates)
         statistics = road_segment.statistics()
@@ -607,7 +625,9 @@ def main() -> None:
 
         print("WRGD CLI")
         print(f"Route : {route_file}")
-        print(f"DEM   : {dem_file}")
+        print(f"DEM   : {dem_label}")
+        if args.dem == "gsi":
+            print(f"出典  : {GSI_ATTRIBUTION}")
         print(f"Points: {len(coordinates)}")
         print_report(road_segment)
 

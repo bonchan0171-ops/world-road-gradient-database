@@ -7,6 +7,18 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.9.0 - 2026-12-28
+
+### Added
+
+- `--dem gsi`: elevation from the free GSI (Geospatial Information
+  Authority of Japan) elevation tiles for routes in Japan — DEM1A
+  (airborne laser survey, about 1 m) where available, falling back to
+  DEM5A (about 5 m) and DEM10B (about 10 m). Only tiles along the
+  route are downloaded and cached; the report names the dataset used
+  and credits 国土地理院. The browser viewer uses the same tiles for
+  Japanese routes before falling back to Open-Meteo.
+
 ## v1.8.0 - 2026-12-27
 
 ### Changed
