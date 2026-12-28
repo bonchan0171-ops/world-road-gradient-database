@@ -118,3 +118,62 @@ def test_share_card_ski_mode() -> None:
     assert "滑り降りた高さ" in svg
     assert "一番急な斜面" in svg
     assert "一番長い1本" in svg
+
+
+def test_gentle_slope_band_and_initial_lift() -> None:
+    """ゆるやかな斜面の区分と、最初がリフトのログも扱える。"""
+    elevations = [500.0 + 20.0 * i for i in range(21)]  # リフト 500→900m
+    elevations += [900.0 - 4.0 * i for i in range(1, 51)]  # 勾配8%で滑走
+    ski = analyze_ski(_segment(elevations))
+    assert ski.run_count == 1
+    assert ski.lift_count == 1
+    assert ski.slope_shares["ゆるやか"] > 0.9
+    assert ski.steepest_slope is not None
+    assert ski.steepest_slope.level == "初級"
+
+
+def test_analyze_ski_needs_two_points() -> None:
+    """点が1つだけではエラーになる。"""
+    segment = RoadSegment(coordinates=[(36.7, 137.86)], elevations=[100.0])
+    with pytest.raises(ValueError, match="at least 2 points"):
+        analyze_ski(segment)
+
+
+def test_print_ski(capsys: pytest.CaptureFixture[str]) -> None:
+    """CLIの滑走の記録表示に本数・斜度・分布が出る。"""
+    from wrgd.cli import print_ski
+
+    print_ski(_ski_day())
+    output = capsys.readouterr().out
+    assert "滑走の記録" in output
+    assert "滑走 2 本（リフト等 1 回）" in output
+    assert "一番急だった斜面" in output
+    assert "上級の目安" in output
+    assert "斜度分布" in output
+    assert "一番長い1本" in output
+
+
+def test_print_ski_without_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    """滑走が見つからない場合の表示。"""
+    from wrgd.cli import print_ski
+
+    print_ski(_segment([100.0] * 21))
+    assert "見つかりませんでした" in capsys.readouterr().out
+
+
+def test_cli_demo_ski_and_snowboard(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`wrgd demo --mode ski/snowboard` が滑走の記録を表示する。"""
+    import sys
+
+    from wrgd.cli import main
+
+    for mode in ("ski", "snowboard"):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["wrgd", "demo", "--mode", mode, "--output-dir", str(tmp_path / mode)],
+        )
+        main()
+        assert "滑走の記録" in capsys.readouterr().out
