@@ -211,6 +211,22 @@ browser viewer has a スキー/スノボ mode with the same run record.
 wrgd analyze --route ski.gpx --dem gsi --mode ski --share-card card.svg
 ```
 
+Before you go, you can also check a course's slope in advance
+（ゲレンデ下調べ）: pick a resort and a course in the browser viewer,
+or from the CLI, and WRGD measures the course line from
+OpenStreetMap (© OpenStreetMap contributors, ODbL) against the GSI
+elevation tiles — distance, vertical drop, average slope, and the
+steepest slope over about 100 m with the same beginner/intermediate/
+advanced guide (an estimate, not an official rating). Bundled resorts:
+白馬八方尾根、志賀高原、ニセコ、野沢温泉、苗場、蔵王温泉、ルスツ、
+富良野 (373 named courses in total).
+
+```bash
+wrgd gelande                      # list resorts
+wrgd gelande --resort happo       # list courses
+wrgd gelande --resort happo --course 兎平ゲレンデ
+```
+
 Want to show off the ride? Make a share card: one picture whose hero is
 a bird's-eye view of the route — the winding shape lifted by its
 elevation into a ribbon, colored by how steep each part is, with start,

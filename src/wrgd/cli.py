@@ -21,6 +21,14 @@ from wrgd.app import (
     to_builder_coordinates,
 )
 from wrgd.demo import run_demo
+from wrgd.gelande import (
+    ATTRIBUTION as GELANDE_ATTRIBUTION,
+)
+from wrgd.gelande import (
+    analyze_course,
+    find_resort,
+    load_resorts,
+)
 from wrgd.io import (
     write_network_route_geojson,
     write_network_route_json,
@@ -208,6 +216,51 @@ def print_ski(road_segment: RoadSegment) -> None:
             f"標高差 {longest.vertical_drop_m:.0f} m"
             f"（平均斜度{longest.average_angle_deg:.0f} 度）"
         )
+
+
+def run_gelande(args: argparse.Namespace) -> None:
+    """ゲレンデ下調べ: ゲレンデとコースの一覧、斜度の解析を表示する。"""
+    if args.resort is None:
+        print("ゲレンデ下調べ（対象ゲレンデ）:")
+        for resort in load_resorts():
+            print(
+                f"  {resort.resort_id:8s} {resort.name}"
+                f"（{len(resort.courses)}コース）"
+            )
+        print("使い方: wrgd gelande --resort happo [--course コース名]")
+        print(GELANDE_ATTRIBUTION)
+        return
+    resort = find_resort(args.resort)
+    if resort is None:
+        print(f"Error: ゲレンデが見つかりません: {args.resort}")
+        return
+    if args.course is None:
+        print(f"{resort.name} のコース（{len(resort.courses)}コース）:")
+        for course in resort.courses:
+            difficulty = course.difficulty or "-"
+            print(f"  {course.name}（OSM難易度: {difficulty}）")
+        print(GELANDE_ATTRIBUTION)
+        return
+    course = next((c for c in resort.courses if c.name == args.course), None)
+    if course is None:
+        print(f"Error: コースが見つかりません: {args.course}")
+        return
+    print("Downloading GSI elevation tiles (cached)...")
+    loader = GSIDEMLoader(args.dem_cache)
+    coordinates = [point for line in course.lines for point in line]
+    loader.prepare(coordinates)
+    slope = analyze_course(course, loader.get_elevation)
+    print(f"{resort.name} / {course.name}（斜度の区分は目安です）")
+    print(f"  距離      : {slope.distance_m / 1000:.2f} km")
+    print(f"  標高差    : {slope.drop_m:.0f} m")
+    print(f"  平均斜度  : {slope.average_angle_deg:.0f} 度")
+    print(
+        f"  一番急な斜面: 約100 m平均で{slope.steepest_angle_deg:.0f} 度"
+        f"（{slope.level}の目安）"
+    )
+    print(f"  標高データ: {loader.source_label}（{loader.tile_count}タイル）")
+    print(f"出典  : {GSI_ATTRIBUTION}")
+    print(GELANDE_ATTRIBUTION)
 
 
 def run_demo_command(args: argparse.Namespace) -> None:
@@ -578,6 +631,25 @@ def main() -> None:
         help="Output HTML path",
     )
 
+    gelande_parser = subparsers.add_parser(
+        "gelande",
+        help="ゲレンデ下調べ: 有名ゲレンデのコース斜度を調べる",
+    )
+    gelande_parser.add_argument(
+        "--resort",
+        help="ゲレンデIDまたは名前（省略で一覧表示）",
+    )
+    gelande_parser.add_argument(
+        "--course",
+        help="コース名（指定すると国土地理院標高タイルで斜度を解析）",
+    )
+    gelande_parser.add_argument(
+        "--dem-cache",
+        type=Path,
+        default=Path.home() / ".cache" / "wrgd" / "dem",
+        help="Cache directory for GSI tiles (default: ~/.cache/wrgd/dem)",
+    )
+
     demo_parser = subparsers.add_parser(
         "demo",
         help="Run a zero-setup demo with synthetic data (no input files needed)",
@@ -614,6 +686,10 @@ def main() -> None:
 
     if args.command == "demo":
         run_demo_command(args)
+        return
+
+    if args.command == "gelande":
+        run_gelande(args)
         return
 
     if args.topology_json and not args.network:
