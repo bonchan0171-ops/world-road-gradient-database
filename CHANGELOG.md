@@ -7,6 +7,28 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.13.0 - 2026-12-29
+
+### Added
+
+- Runner and trail-running modes: `--mode run` reports a
+  hill-training record （坂道トレーニングの記録） — distance,
+  cumulative ascent/descent, the steepest hill (steepest average
+  over about 300 m), the slope distribution by distance
+  （平坦 under 3 %, ゆるい 3–6 %, 急 6 % or more), a training level
+  from ascent per km (a rough guide), and a Tokyo Tower conversion.
+  `--mode trail` reports a trail-running record instead: cumulative
+  ascent （累積標高）, effort km (distance km + cumulative ascent
+  m / 100, the usual trail-running measure of effective distance),
+  the highest point, the steepest climb, and the steepest descent
+  (the leg-breaking downhill), both over about 300 m. Unlike hike
+  mode (summit check and course time), trail mode is about
+  cumulative ascent and effort km. Both work on `wrgd analyze` and
+  `wrgd demo`, get their own share cards
+  ("累積◯◯mを駆け上がった！" / "累積標高◯◯m制覇！" badges), and
+  the browser viewer gains ランナー / トレイルラン modes. In Python:
+  `wrgd.analysis.analyze_run` / `analyze_trail`.
+
 ## v1.12.0 - 2026-12-29
 
 ### Added

@@ -4,6 +4,7 @@ from .climbs import categorize_climb, climb_score, detect_climbs
 from .corners import analyze_corners, categorize_corner, detect_corners
 from .difficulty import calculate_difficulty
 from .hike import analyze_hike, estimate_course_time_hours, format_course_time
+from .run import analyze_run, analyze_trail, effort_km, training_level
 from .score import calculate_score
 from .ski import analyze_ski, slope_level
 from .statistics import calculate_statistics
@@ -19,6 +20,10 @@ __all__ = [
     "analyze_hike",
     "estimate_course_time_hours",
     "format_course_time",
+    "analyze_run",
+    "analyze_trail",
+    "effort_km",
+    "training_level",
     "calculate_score",
     "analyze_ski",
     "slope_level",

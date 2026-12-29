@@ -18,6 +18,7 @@ from xml.sax.saxutils import escape
 from wrgd.analysis.climbs import detect_climbs
 from wrgd.analysis.corners import analyze_corners
 from wrgd.analysis.hike import analyze_hike
+from wrgd.analysis.run import analyze_run, analyze_trail
 from wrgd.analysis.ski import analyze_ski
 from wrgd.models.corner import CornerSummary
 from wrgd.road.segment import RoadSegment
@@ -240,7 +241,7 @@ def _bird_view(
 
     panel_title = (
         "斜め上から見た山の形"
-        if mode in ("hike", "ski", "snowboard")
+        if mode in ("hike", "ski", "snowboard", "trail")
         else "斜め上から見た道の形"
     )
     parts = [
@@ -300,7 +301,11 @@ def _bird_view(
             f'stroke-width="6" stroke-linecap="round"/>'
         )
     # 急カーブ・ヘアピンの場所にリングを付ける（ビューアの地図と同じ色）。
-    for corner in corners.corners if mode not in ("hike", "ski", "snowboard") else []:
+    for corner in (
+        corners.corners
+        if mode not in ("hike", "ski", "snowboard", "run", "trail")
+        else []
+    ):
         if corner.category not in ("sharp", "hairpin"):
             continue
         elevation = _nearest_elevation(segment, corner.latitude, corner.longitude)
@@ -378,7 +383,8 @@ def build_share_card_svg(segment: RoadSegment, title: str, mode: str = "road") -
         segment: 解析済みのルート。
         title: カードに載せるルート名（ファイル名など）。
         mode: "road"（峠とコーナー）、"hike"（山の記録）、
-            "ski"/"snowboard"（滑走の記録）。
+            "ski"/"snowboard"（滑走の記録）、"run"（坂道トレーニング）、
+            "trail"（トレイルラン）。
 
     Returns:
         SVG文字列。鳥瞰図（標高で持ち上げた勾配色のリボン、地面への
@@ -394,6 +400,8 @@ def build_share_card_svg(segment: RoadSegment, title: str, mode: str = "road") -
     corners = analyze_corners(segment.coordinates)
     hike = analyze_hike(segment) if mode == "hike" else None
     ski = analyze_ski(segment) if mode in ("ski", "snowboard") else None
+    run = analyze_run(segment) if mode == "run" else None
+    trail = analyze_trail(segment) if mode == "trail" else None
     badge: str | None
     if ski is not None:
         badge = (
@@ -425,6 +433,38 @@ def build_share_card_svg(segment: RoadSegment, title: str, mode: str = "road") -
             ("その標高差", longest_drop),
         ]
         subtitle = "滑走の記録"
+    elif trail is not None:
+        badge = f"累積標高{trail.ascent_m:.0f}m制覇！"
+        steepest = (
+            f"平均{trail.steepest_climb.average_gradient_pct:.0f} %"
+            if trail.steepest_climb is not None
+            else "なし"
+        )
+        stats = [
+            ("距離", f"{trail.distance_m / 1000:.1f} km"),
+            ("累積標高", f"{trail.ascent_m:.0f} m"),
+            ("累積下り", f"{trail.descent_m:.0f} m"),
+            ("エフォート", f"{trail.effort_km:.1f} km"),
+            ("最高点", f"{trail.highest_elevation_m:.0f} m"),
+            ("一番キツい登り", steepest),
+        ]
+        subtitle = "トレイルランの記録"
+    elif run is not None:
+        badge = f"累積{run.ascent_m:.0f}mを駆け上がった！"
+        steepest = (
+            f"平均{run.steepest_climb.average_gradient_pct:.0f} %"
+            if run.steepest_climb is not None
+            else "なし"
+        )
+        stats = [
+            ("距離", f"{run.distance_m / 1000:.1f} km"),
+            ("累積登り", f"{run.ascent_m:.0f} m"),
+            ("累積下り", f"{run.descent_m:.0f} m"),
+            ("一番キツい坂", steepest),
+            ("急な坂の割合", f"{run.slope_shares['急'] * 100:.0f} %"),
+            ("東京タワー換算", f"約{run.tokyo_tower_count:.1f}個"),
+        ]
+        subtitle = "坂道トレーニングの記録"
     elif hike is not None:
         badge = (
             f"標高{hike.summit_elevation_m:.0f}m 登頂！"
@@ -471,8 +511,10 @@ def build_share_card_svg(segment: RoadSegment, title: str, mode: str = "road") -
         badge_svg = (
             f'<rect x="800" y="48" width="340" height="64" rx="32" '
             f'fill="{_ACCENT}"/>'
-            f'<text x="970" y="91" font-size="32" font-weight="bold" '
-            f'text-anchor="middle" fill="#10222e">{escape(badge)}</text>'
+            f'<text x="970" y="91" '
+            f'font-size="{32 if len(badge) <= 11 else 27}" '
+            f'font-weight="bold" text-anchor="middle" fill="#10222e">'
+            f"{escape(badge)}</text>"
         )
     # 長いルート名はカードからはみ出さないよう切り詰める。
     display_title = title if len(title) <= 24 else title[:23] + "…"

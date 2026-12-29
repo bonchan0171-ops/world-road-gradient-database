@@ -12,6 +12,8 @@ from wrgd.analysis.climbs import detect_climbs
 from wrgd.analysis.corners import analyze_corners
 from wrgd.analysis.difficulty import calculate_difficulty
 from wrgd.analysis.hike import analyze_hike, format_course_time
+from wrgd.analysis.run import SLOPE_BANDS as RUN_SLOPE_BANDS
+from wrgd.analysis.run import analyze_run, analyze_trail
 from wrgd.analysis.score import calculate_score
 from wrgd.analysis.ski import SLOPE_BANDS, analyze_ski
 from wrgd.app import (
@@ -218,6 +220,70 @@ def print_ski(road_segment: RoadSegment) -> None:
         )
 
 
+def print_run(road_segment: RoadSegment) -> None:
+    """坂道トレーニングの記録（ランナー向け）を表示する。評価・区分は目安。"""
+    run = analyze_run(road_segment)
+    print()
+    print("坂道トレーニングの記録（評価・坂の区分は目安です）:")
+    print(
+        f"  距離 {run.distance_m / 1000:.2f} km / "
+        f"累積登り {run.ascent_m:.0f} m / "
+        f"累積下り {run.descent_m:.0f} m"
+    )
+    if run.steepest_climb is not None:
+        steepest = run.steepest_climb
+        print(
+            f"  一番キツい坂: {steepest.start_distance_m / 1000:.2f} km地点から"
+            f"{steepest.distance_m:.0f} mの間、"
+            f"平均{steepest.average_gradient_pct:.1f} %の登り"
+        )
+    shares = " / ".join(
+        f"{band} {run.slope_shares[band] * 100:.0f} %" for band in RUN_SLOPE_BANDS
+    )
+    print(f"  坂の分布（距離の割合）: {shares}")
+    print(
+        f"  坂道トレーニング評価: {run.training_level}"
+        f"（1 kmあたり登り{run.ascent_per_km:.0f} m）"
+    )
+    print(f"  登った高さは東京タワー（333 m）約{run.tokyo_tower_count:.1f}個分")
+
+
+def print_trail(road_segment: RoadSegment) -> None:
+    """トレイルランの記録を表示する。山モードと違い累積標高と
+    エフォートkmが主役。"""
+    trail = analyze_trail(road_segment)
+    print()
+    print("トレイルランの記録:")
+    print(
+        f"  距離 {trail.distance_m / 1000:.2f} km / "
+        f"累積標高（登り） {trail.ascent_m:.0f} m / "
+        f"累積下り {trail.descent_m:.0f} m"
+    )
+    print(
+        f"  エフォートkm {trail.effort_km:.1f} km"
+        "（距離＋累積標高÷100、トレイルランニングで一般的な実質距離）"
+    )
+    print(
+        f"  最高点 {trail.highest_elevation_m:.0f} m"
+        f"（{trail.highest_distance_m / 1000:.2f} km地点）"
+    )
+    if trail.steepest_climb is not None:
+        steepest = trail.steepest_climb
+        print(
+            f"  一番キツい登り: {steepest.start_distance_m / 1000:.2f} km地点から"
+            f"{steepest.distance_m:.0f} mの間、"
+            f"平均{steepest.average_gradient_pct:.1f} %の登り"
+        )
+    if trail.steepest_descent is not None:
+        descent = trail.steepest_descent
+        print(
+            f"  一番急な下り（脚に来る下り）: "
+            f"{descent.start_distance_m / 1000:.2f} km地点から"
+            f"{descent.distance_m:.0f} mの間、"
+            f"平均{abs(descent.average_gradient_pct):.1f} %の下り"
+        )
+
+
 def run_gelande(args: argparse.Namespace) -> None:
     """ゲレンデ下調べ: ゲレンデとコースの一覧、斜度の解析を表示する。"""
     if args.resort is None:
@@ -282,6 +348,10 @@ def run_demo_command(args: argparse.Namespace) -> None:
         print_hike(result.segment)
     elif args.mode in ("ski", "snowboard"):
         print_ski(result.segment)
+    elif args.mode == "run":
+        print_run(result.segment)
+    elif args.mode == "trail":
+        print_trail(result.segment)
     else:
         print_climbs(result.segment)
         print_corners(result.segment)
@@ -602,12 +672,14 @@ def main() -> None:
 
     analyze.add_argument(
         "--mode",
-        choices=["road", "hike", "ski", "snowboard"],
+        choices=["road", "hike", "ski", "snowboard", "run", "trail"],
         default="road",
         help=(
             "'hike' for a hiker's mountain record (summit check, steep "
             "sections, course-time estimate), 'ski'/'snowboard' for a run "
-            "record (run count, steepest slope in degrees); default "
+            "record (run count, steepest slope in degrees), 'run' for a "
+            "runner's hill-training record, 'trail' for a trail-running "
+            "record (cumulative ascent and effort km); default "
             "'road' (climbs and corners)"
         ),
     )
@@ -661,9 +733,12 @@ def main() -> None:
     )
     demo_parser.add_argument(
         "--mode",
-        choices=["road", "hike", "ski", "snowboard"],
+        choices=["road", "hike", "ski", "snowboard", "run", "trail"],
         default="road",
-        help="'hike' for a mountain record, 'ski'/'snowboard' for a run record",
+        help=(
+            "'hike' for a mountain record, 'ski'/'snowboard' for a run "
+            "record, 'run' for hill training, 'trail' for trail running"
+        ),
     )
     demo_parser.add_argument(
         "--output-dir",
@@ -702,7 +777,7 @@ def main() -> None:
         print("Error: Network Route filters cannot be used with --route.")
         return
 
-    if args.mode in ("hike", "ski", "snowboard") and args.network:
+    if args.mode in ("hike", "ski", "snowboard", "run", "trail") and args.network:
         print(f"Error: --mode {args.mode} is only available with --route.")
         return
 
@@ -818,6 +893,10 @@ def main() -> None:
             print_hike(road_segment)
         elif args.mode in ("ski", "snowboard"):
             print_ski(road_segment)
+        elif args.mode == "run":
+            print_run(road_segment)
+        elif args.mode == "trail":
+            print_trail(road_segment)
         else:
             print_climbs(road_segment)
             print_corners(road_segment)
