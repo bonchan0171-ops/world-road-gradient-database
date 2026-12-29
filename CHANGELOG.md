@@ -7,6 +7,23 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.12.0 - 2026-12-29
+
+### Added
+
+- Resort slope check （ゲレンデ下調べ） for skiers and snowboarders:
+  pick a resort and a course in the browser viewer (or run
+  `wrgd gelande --resort happo --course 兎平ゲレンデ`) to measure the
+  course before you go — distance, vertical drop, average slope, and
+  the steepest slope over about 100 m with the beginner/intermediate/
+  advanced guide (an estimate, not an official rating), drawn on the
+  map colored by slope angle. Course lines are named
+  `piste:type=downhill` ways from OpenStreetMap
+  (© OpenStreetMap contributors, ODbL), bundled as static data for
+  eight resorts （白馬八方尾根、志賀高原、ニセコ、野沢温泉、苗場、
+  蔵王温泉、ルスツ、富良野； 373 courses); elevation comes from the
+  GSI elevation tiles （出典: 国土地理院）.
+
 ## v1.11.0 - 2026-12-28
 
 ### Added

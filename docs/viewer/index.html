@@ -57,6 +57,15 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 <label><input type="radio" name="mode" value="ride"/> バイク</label>
 <label><input type="radio" name="mode" value="hike"/> 山</label>
 <label><input type="radio" name="mode" value="ski"/> スキー/スノボ</label></p>
+<div id="gelande" style="margin:16px 0">
+<strong>ゲレンデ下調べ</strong>（滑る前にコースの斜度を確認）:
+<select id="gelande-resort"><option value="">ゲレンデを選ぶ</option></select>
+<select id="gelande-course" disabled><option value="">コースを選ぶ</option></select>
+<p id="gelande-result"></p>
+<small>コースの線: © OpenStreetMap contributors (ODbL)。
+斜度の区分（20度未満=初級、20〜30度=中級、30度以上=上級）は目安で、
+公式の難易度表示ではありません。</small>
+</div>
 <div id="drop">Drop a .gpx file here, or click to choose one</div>
 <input type="file" id="file" accept=".gpx" hidden/>
 <p id="status"></p>
@@ -1154,6 +1163,111 @@ function render(name, points, source) {
     gradients, climbs, corners, points };
   document.getElementById("share").style.display = "block";
 }
+
+// ゲレンデ下調べ: 同梱のコース線（OpenStreetMap）と国土地理院
+// 標高タイルで、滑る前にコースの斜度を確認する。
+let gelandeData = null;
+const resortSelect = document.getElementById("gelande-resort");
+const courseSelect = document.getElementById("gelande-course");
+const gelandeResult = document.getElementById("gelande-result");
+
+async function loadGelande() {
+  if (gelandeData) return gelandeData;
+  const response = await fetch("gelande.json");
+  if (!response.ok) throw new Error("ゲレンデデータを読み込めませんでした。");
+  gelandeData = await response.json();
+  for (const resort of gelandeData.resorts) {
+    const option = document.createElement("option");
+    option.value = resort.id;
+    option.textContent = resort.name + "（" + resort.courses.length + "コース）";
+    resortSelect.appendChild(option);
+  }
+  return gelandeData;
+}
+resortSelect.addEventListener("focus", () => {
+  loadGelande().catch((error) => { gelandeResult.textContent = String(error.message || error); });
+});
+resortSelect.addEventListener("change", async () => {
+  courseSelect.textContent = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "コースを選ぶ";
+  courseSelect.appendChild(placeholder);
+  courseSelect.disabled = true;
+  if (!resortSelect.value) return;
+  const data = await loadGelande();
+  const resort = data.resorts.find((r) => r.id === resortSelect.value);
+  for (const course of resort.courses) {
+    const option = document.createElement("option");
+    option.value = course.name;
+    option.textContent = course.name;
+    courseSelect.appendChild(option);
+  }
+  courseSelect.disabled = false;
+});
+courseSelect.addEventListener("change", async () => {
+  if (!courseSelect.value) return;
+  gelandeResult.textContent = "標高を取得中…";
+  try {
+    const data = await loadGelande();
+    const resort = data.resorts.find((r) => r.id === resortSelect.value);
+    const course = resort.courses.find((c) => c.name === courseSelect.value);
+    const lines = course.lines.map((line) =>
+      line.map(([lat, lon]) => ({ lat, lon, ele: null })));
+    const allPoints = lines.flat();
+    const gsi = await fetchGsiElevations(allPoints);
+    if (!gsi) throw new Error("国土地理院の標高タイルを取得できませんでした。");
+    allPoints.forEach((p, i) => { p.ele = gsi.elevations[i]; });
+    let distance = 0, steepest = 0;
+    const elevations = allPoints.map((p) => p.ele);
+    const mapEl = document.getElementById("map");
+    mapEl.style.display = "block";
+    document.getElementById("legend").style.display = "block";
+    if (!map) {
+      map = L.map("map");
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "© OpenStreetMap contributors", maxZoom: 19,
+      }).addTo(map);
+    }
+    if (routeLayer) routeLayer.remove();
+    routeLayer = L.layerGroup();
+    for (const line of lines) {
+      const cumulative = [0];
+      for (let i = 1; i < line.length; i++) {
+        const d = haversine(line[i - 1], line[i]);
+        cumulative.push(cumulative[i - 1] + d);
+        const angle = d > 0 ?
+          Math.atan2(Math.abs(line[i].ele - line[i - 1].ele), d) * 180 / Math.PI : 0;
+        L.polyline([[line[i - 1].lat, line[i - 1].lon], [line[i].lat, line[i].lon]],
+          { color: angle < 10 ? "#2ca02c" : angle < 20 ? "#e6c200" :
+              angle < 30 ? "#ff7f0e" : "#d62728", weight: 5 }).addTo(routeLayer);
+      }
+      distance += cumulative[cumulative.length - 1];
+      for (let i = 0; i < line.length; i++) {
+        for (let j = i + 1; j < line.length; j++) {
+          const d = cumulative[j] - cumulative[i];
+          if (d < 50) continue;
+          const angle = Math.atan2(Math.abs(line[j].ele - line[i].ele), d) * 180 / Math.PI;
+          if (angle > steepest) steepest = angle;
+          if (d > 100) break;
+        }
+      }
+    }
+    routeLayer.addTo(map);
+    map.fitBounds(L.latLngBounds(allPoints.map((p) => [p.lat, p.lon])));
+    setTimeout(() => map.invalidateSize(), 0);
+    const drop = Math.max(...elevations) - Math.min(...elevations);
+    const average = Math.atan2(drop, distance) * 180 / Math.PI;
+    const level = steepest < 20 ? "初級" : steepest < 30 ? "中級" : "上級";
+    gelandeResult.textContent =
+      resort.name + " / " + course.name + ": 距離 " + (distance / 1000).toFixed(2) +
+      " km · 標高差 " + Math.round(drop) + " m · 平均斜度 " + Math.round(average) +
+      " 度 · 一番急な斜面 約100 m平均で" + Math.round(steepest) + " 度（" +
+      level + "の目安）· 標高: 国土地理院（標高タイル）" + gsi.label;
+  } catch (error) {
+    gelandeResult.textContent = String(error.message || error);
+  }
+});
 </script>
 </body>
 </html>
