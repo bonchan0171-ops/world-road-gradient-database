@@ -53,3 +53,62 @@ def test_analyze_course_empty_raises():
     course = GelandeCourse(name="空", difficulty=None, lines=())
     with pytest.raises(ValueError):
         analyze_course(course, lambda lat, lon: 0.0)
+
+
+def test_cli_gelande_list_and_courses(capsys, monkeypatch):
+    from wrgd.cli import main
+
+    monkeypatch.setattr("sys.argv", ["wrgd", "gelande"])
+    main()
+    out = capsys.readouterr().out
+    assert "白馬八方尾根" in out
+    assert "使い方" in out
+
+    monkeypatch.setattr("sys.argv", ["wrgd", "gelande", "--resort", "happo"])
+    main()
+    out = capsys.readouterr().out
+    assert "白馬八方尾根 のコース" in out
+
+    monkeypatch.setattr("sys.argv", ["wrgd", "gelande", "--resort", "存在しない"])
+    main()
+    assert "ゲレンデが見つかりません" in capsys.readouterr().out
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["wrgd", "gelande", "--resort", "happo", "--course", "存在しない"],
+    )
+    main()
+    assert "コースが見つかりません" in capsys.readouterr().out
+
+
+def test_cli_gelande_course_analysis(capsys, monkeypatch):
+    from wrgd import cli
+
+    class FakeLoader:
+        """国土地理院タイル取得の代わりに緯度から標高を返す。"""
+
+        source_label = "テスト用標高"
+        tile_count = 1
+
+        def __init__(self, cache_dir):
+            self.cache_dir = cache_dir
+
+        def prepare(self, coordinates):
+            assert coordinates
+
+        def get_elevation(self, lat, lon):
+            return lat * 10000
+
+    monkeypatch.setattr(cli, "GSIDEMLoader", FakeLoader)
+    happo = find_resort("happo")
+    assert happo is not None
+    course_name = happo.courses[0].name
+    monkeypatch.setattr(
+        "sys.argv",
+        ["wrgd", "gelande", "--resort", "happo", "--course", course_name],
+    )
+    cli.main()
+    out = capsys.readouterr().out
+    assert course_name in out
+    assert "一番急な斜面" in out
+    assert "テスト用標高" in out
