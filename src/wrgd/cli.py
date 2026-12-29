@@ -54,6 +54,21 @@ from wrgd.network import (
 from wrgd.profile import ElevationProfile
 from wrgd.road.builder import RoadSegmentBuilder
 from wrgd.road.segment import RoadSegment
+from wrgd.route_check import (
+    ATTRIBUTION as ROUTE_ATTRIBUTION,
+)
+from wrgd.route_check import (
+    DISCLAIMER as ROUTE_DISCLAIMER,
+)
+from wrgd.route_check import (
+    RouteAssessment,
+    RouteCheckClient,
+    analyze_route,
+    bridge_exclude_polygons,
+    haversine_m,
+    rank_assessments,
+    resample_points,
+)
 from wrgd.visualization.leaflet import export_leaflet_map
 from wrgd.visualization.share_card import write_share_card
 
@@ -327,6 +342,111 @@ def run_gelande(args: argparse.Namespace) -> None:
     print(f"  標高データ: {loader.source_label}（{loader.tile_count}タイル）")
     print(f"出典  : {GSI_ATTRIBUTION}")
     print(GELANDE_ATTRIBUTION)
+
+
+def _print_route_assessment(index: int, assessment: RouteAssessment, mode: str) -> None:
+    candidate = assessment.candidate
+    minutes = candidate.duration_sec / 60.0
+    print(
+        f"候補{index}: 距離 {candidate.distance_m / 1000:.2f} km / "
+        f"徒歩目安 約{minutes:.0f} 分 / 累積登り {assessment.ascent_m:.0f} m / "
+        f"累積下り {assessment.descent_m:.0f} m"
+    )
+    print(
+        f"  一番急な坂: {assessment.steepest_distance_m / 1000:.2f} km地点付近、"
+        f"約100 m平均で{assessment.steepest_gradient_pct:.1f} %"
+    )
+    print(
+        f"  坂の割合: 5 %以下 {assessment.gentle_share * 100:.0f} % / "
+        f"約8.3 %超 {assessment.steep_share * 100:.0f} %"
+        "（歩道・傾斜路の整備基準を目安にした区分です）"
+    )
+    if assessment.bridges is None:
+        print("  橋: 照合できませんでした（不明）")
+    else:
+        print(f"  橋: {len(assessment.bridges)} か所")
+        for bridge in assessment.bridges:
+            name = bridge.name or "名前不明の橋"
+            print(
+                f"    - {bridge.distance_m / 1000:.2f} km地点 {name}"
+                f"（約{bridge.length_m:.0f} m）"
+            )
+    if assessment.steps_count is None:
+        print("  階段: 照合できませんでした（不明）")
+    else:
+        print(f"  階段: {assessment.steps_count} 区間（OSM登録分）")
+    print(
+        f"  低い区間（冠水しやすい可能性の目安・推定）: "
+        f"{len(assessment.low_spots)} か所"
+    )
+    for spot in assessment.low_spots:
+        print(
+            f"    - {spot.distance_m / 1000:.2f} km地点 "
+            f"標高約{spot.elevation_m:.1f} m（周囲より約{spot.depth_m:.1f} m低い）"
+        )
+    if mode == "wheelchair" and assessment.steep_share > 0:
+        print("  ※ 約8.3 %超の区間があります。現地の状況を確認してください。")
+
+
+def run_route_check(args: argparse.Namespace) -> None:
+    """帰宅/避難ルート確認・車椅子/ベビーカールートの下調べを表示する。"""
+    print(ROUTE_DISCLAIMER)
+    client = RouteCheckClient()
+    try:
+        start = client.resolve_place(args.from_place)
+        goal = client.resolve_place(args.to_place, near=start)
+        print(f"出発地: {start.name}（{start.lat:.5f}, {start.lon:.5f}）")
+        print(f"目的地: {goal.name}（{goal.lat:.5f}, {goal.lon:.5f}）")
+        if haversine_m((start.lat, start.lon), (goal.lat, goal.lon)) > 50_000:
+            raise RuntimeError(
+                "出発地と目的地が50 km以上離れています。同名の場所を"
+                "取り違えている可能性があるため、地名に市名を付けるか"
+                "「緯度,経度」で指定してください。"
+            )
+        title = (
+            "車椅子/ベビーカールート（緩やかな順）"
+            if args.mode == "wheelchair"
+            else "帰宅/避難ルート確認（橋・低い区間が少ない順）"
+        )
+        print(f"{title}: {args.from_place} → {args.to_place}")
+        candidates = client.fetch_routes(start, goal, args.mode)
+        if args.avoid_bridges:
+            first = client.fetch_bridges_and_steps(candidates[0])
+            bridges = first[0] if first else []
+            if bridges:
+                print(
+                    f"橋を避けるため、最初の候補の橋{len(bridges)}か所を"
+                    "除外して再検索します。"
+                )
+                candidates = client.fetch_routes(
+                    start,
+                    goal,
+                    args.mode,
+                    exclude_polygons=bridge_exclude_polygons(bridges),
+                )
+            else:
+                print("最初の候補に橋が見つからないため、そのまま表示します。")
+        sampled = [resample_points(list(c.points)) for c in candidates]
+        print("Downloading GSI elevation tiles (cached)...")
+        loader = GSIDEMLoader(args.dem_cache)
+        loader.prepare([point for points in sampled for point in points])
+        assessments = []
+        for candidate, points in zip(candidates, sampled):
+            elevations = [loader.get_elevation(lat, lon) for lat, lon in points]
+            matched = client.fetch_bridges_and_steps(candidate)
+            bridges, steps = matched if matched else (None, None)
+            assessments.append(
+                analyze_route(candidate, points, elevations, bridges, steps)
+            )
+        for index, assessment in enumerate(
+            rank_assessments(assessments, args.mode), start=1
+        ):
+            _print_route_assessment(index, assessment, args.mode)
+        print(f"標高データ: {loader.source_label}（{loader.tile_count}タイル）")
+        print(f"出典  : {GSI_ATTRIBUTION}")
+        print(ROUTE_ATTRIBUTION)
+    except (ValueError, RuntimeError) as error:
+        print(f"Error: {error}")
 
 
 def run_demo_command(args: argparse.Namespace) -> None:
@@ -722,6 +842,40 @@ def main() -> None:
         help="Cache directory for GSI tiles (default: ~/.cache/wrgd/dem)",
     )
 
+    route_parser = subparsers.add_parser(
+        "route",
+        help="帰宅/避難ルート確認・車椅子/ベビーカールートの下調べ",
+    )
+    route_parser.add_argument(
+        "--from",
+        dest="from_place",
+        required=True,
+        help="出発地（地名または「緯度,経度」）",
+    )
+    route_parser.add_argument(
+        "--to",
+        dest="to_place",
+        required=True,
+        help="目的地（地名または「緯度,経度」）",
+    )
+    route_parser.add_argument(
+        "--mode",
+        choices=["evac", "wheelchair"],
+        default="evac",
+        help="evac=帰宅/避難、wheelchair=車椅子/ベビーカー",
+    )
+    route_parser.add_argument(
+        "--avoid-bridges",
+        action="store_true",
+        help="最初の候補の橋を除外して再検索する",
+    )
+    route_parser.add_argument(
+        "--dem-cache",
+        type=Path,
+        default=Path.home() / ".cache" / "wrgd" / "dem",
+        help="Cache directory for GSI tiles (default: ~/.cache/wrgd/dem)",
+    )
+
     demo_parser = subparsers.add_parser(
         "demo",
         help="Run a zero-setup demo with synthetic data (no input files needed)",
@@ -765,6 +919,10 @@ def main() -> None:
 
     if args.command == "gelande":
         run_gelande(args)
+        return
+
+    if args.command == "route":
+        run_route_check(args)
         return
 
     if args.topology_json and not args.network:

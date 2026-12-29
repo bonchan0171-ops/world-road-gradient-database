@@ -267,6 +267,40 @@ wrgd gelande --resort happo       # list courses
 wrgd gelande --resort happo --course 兎平ゲレンデ
 ```
 
+You can also check a walking route home in advance
+（帰宅/避難ルート確認）, or look for a gentler route for a wheelchair
+or stroller （車椅子/ベビーカールート）: enter a start and a goal
+(place name or `lat,lon`) in the browser viewer or the CLI, and WRGD
+fetches up to three walking-route candidates and reports, for each,
+the distance, a walking-time estimate, cumulative ascent/descent,
+the steepest slope (average over about 100 m), bridges and steps
+(from OpenStreetMap data), and low-lying sections that might flood
+first. Evacuation mode ranks routes with fewer bridges and fewer low
+sections first, and `--avoid-bridges` re-searches with the first
+route's bridges excluded — handy for asking "what if that bridge is
+impassable?". Wheelchair mode asks the routing engine for a
+wheelchair-type, hill-avoiding route and ranks by how little of the
+route is steep, using the sidewalk/ramp design guides (5 % or less /
+over about 8.3 % = 1/12) as a rough scale — not a judgment that a
+route is passable. **This is a fair-weather planning aid, not a
+substitute for official hazard maps or live closure information, and
+it does not guarantee that a route is safe or passable; in a disaster,
+follow official local information first.** Low sections and steep
+slopes are estimates from elevation data. Routing uses the public
+Valhalla demo server run by FOSSGIS e.V.
+(https://valhalla.openstreetmap.de/, fair use: identifying
+User-Agent / X-Client-Id, about one request per second) and place
+search uses the Nominatim public server (OpenStreetMap Foundation,
+max 1 request/second, attribution shown). Routes and place names:
+© OpenStreetMap contributors (ODbL). Elevation: GSI elevation tiles
+（出典：国土地理院）.
+
+```bash
+wrgd route --from 名古屋駅 --to 金山駅 名古屋市
+wrgd route --from 名古屋駅 --to 金山駅 名古屋市 --avoid-bridges
+wrgd route --from 名古屋駅 --to 金山駅 名古屋市 --mode wheelchair
+```
+
 Want to show off the ride? Make a share card: one picture whose hero is
 a bird's-eye view of the route — the winding shape lifted by its
 elevation into a ribbon, colored by how steep each part is, with start,
