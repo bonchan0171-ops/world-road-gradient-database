@@ -69,6 +69,27 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 斜度の区分（20度未満=初級、20〜30度=中級、30度以上=上級）は目安で、
 公式の難易度表示ではありません。</small>
 </div>
+<div id="route-check" style="margin:16px 0">
+<strong>帰宅/避難ルート確認・車椅子/ベビーカールート</strong>
+（平時に下調べする補助の道具です）:<br/>
+<input id="route-from" type="text" placeholder="出発地（地名または緯度,経度）" size="24"/>
+→
+<input id="route-to" type="text" placeholder="目的地（地名または緯度,経度）" size="24"/>
+<select id="route-mode">
+<option value="evac">帰宅/避難</option>
+<option value="wheelchair">車椅子/ベビーカー</option>
+</select>
+<label><input id="route-avoid-bridges" type="checkbox"/> 橋を避けて再検索</label>
+<button id="route-search" type="button">ルートを調べる</button>
+<div id="route-result"></div>
+<small>注意: 公式のハザードマップやリアルタイムの通行情報の代わりには
+ならず、冠水・通行止め・橋の状態や安全を保証しません。災害時は
+自治体等の公式情報を優先してください。「低い区間」「急な坂」は
+標高データからの推定です。坂の区分（5%以下／約8.3%超）は歩道・
+傾斜路の整備基準を目安にしたもので、通れるかどうかの判定では
+ありません。ルート・地名: © OpenStreetMap contributors (ODbL) /
+Valhalla (FOSSGIS) / Nominatim。標高: 国土地理院（標高タイル）。</small>
+</div>
 <div id="drop">Drop a .gpx file here, or click to choose one</div>
 <input type="file" id="file" accept=".gpx" hidden/>
 <p id="status"></p>
@@ -1408,6 +1429,423 @@ courseSelect.addEventListener("change", async () => {
       level + "の目安）· 標高: 国土地理院（標高タイル）" + gsi.label;
   } catch (error) {
     gelandeResult.textContent = String(error.message || error);
+  }
+});
+
+// 帰宅/避難ルート確認・車椅子/ベビーカールート:
+// Valhalla（FOSSGIS公開デモ）とNominatim（OSMF公開サーバー）を
+// フェアユースの範囲で使い、橋・階段・低い区間・急な坂を表示する。
+// Python版 wrgd.route_check と同じ判定基準。
+const routeFromInput = document.getElementById("route-from");
+const routeToInput = document.getElementById("route-to");
+const routeModeSelect = document.getElementById("route-mode");
+const routeAvoidBridges = document.getElementById("route-avoid-bridges");
+const routeSearchButton = document.getElementById("route-search");
+const routeResult = document.getElementById("route-result");
+let lastRouteRequestAt = 0;
+
+async function routeThrottle() {
+  const wait = 1100 - (Date.now() - lastRouteRequestAt);
+  if (lastRouteRequestAt && wait > 0) {
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+  lastRouteRequestAt = Date.now();
+}
+
+function decodePolyline6(encoded) {
+  const points = [];
+  let index = 0, lat = 0, lon = 0;
+  while (index < encoded.length) {
+    for (let isLon = 0; isLon < 2; isLon++) {
+      let shift = 0, value = 0, byte;
+      do {
+        byte = encoded.charCodeAt(index++) - 63;
+        value |= (byte & 0x1f) << shift;
+        shift += 5;
+      } while (byte >= 0x20);
+      const delta = (value & 1) ? ~(value >> 1) : value >> 1;
+      if (isLon) lon += delta; else lat += delta;
+    }
+    points.push({ lat: lat / 1e6, lon: lon / 1e6 });
+  }
+  return points;
+}
+
+async function resolveRoutePlace(text, near) {
+  const parts = text.split(",").map((part) => part.trim());
+  if (parts.length === 2 && parts.every((part) => part !== "" &&
+      Number.isFinite(Number(part)))) {
+    return { name: text, lat: Number(parts[0]), lon: Number(parts[1]) };
+  }
+  await routeThrottle();
+  let url = "https://nominatim.openstreetmap.org/search?q=" +
+    encodeURIComponent(text) + "&format=jsonv2&limit=" + (near ? 5 : 1) + "&countrycodes=jp";
+  if (near) {
+    url += "&viewbox=" + (near.lon - 0.5) + "," + (near.lat + 0.5) + "," +
+      (near.lon + 0.5) + "," + (near.lat - 0.5) + "&bounded=0";
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("地名検索に失敗しました: " + text);
+  const data = await response.json();
+  if (!data.length) {
+    throw new Error("地名が見つかりませんでした: " + text +
+      "（「緯度,経度」でも指定できます）");
+  }
+  let chosen = data[0];
+  if (near) {
+    chosen = data.reduce((best, item) =>
+      haversine(near, { lat: Number(item.lat), lon: Number(item.lon) }) <
+        haversine(near, { lat: Number(best.lat), lon: Number(best.lon) }) ?
+        item : best);
+  }
+  return { name: chosen.display_name || text,
+    lat: Number(chosen.lat), lon: Number(chosen.lon) };
+}
+
+async function fetchValhallaRoutes(start, goal, mode, excludePolygons) {
+  const options = mode === "wheelchair" ?
+    { type: "wheelchair", use_hills: 0, step_penalty: 600, walking_speed: 3.5 } :
+    { type: "foot", use_hills: 0.5 };
+  const payload = {
+    locations: [{ lat: start.lat, lon: start.lon },
+      { lat: goal.lat, lon: goal.lon }],
+    costing: "pedestrian",
+    costing_options: { pedestrian: options },
+    alternates: 2,
+    directions_type: "none",
+    units: "kilometers",
+  };
+  if (excludePolygons && excludePolygons.length) {
+    payload.exclude_polygons = excludePolygons;
+  }
+  await routeThrottle();
+  const response = await fetch("https://valhalla1.openstreetmap.de/route", {
+    method: "POST",
+    headers: { "Content-Type": "application/json",
+      "X-Client-Id": "bonchan0171-ops.github.io" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error("ルート取得に失敗しました（公開サーバーの混雑や" +
+      "地点の問題が考えられます）。");
+  }
+  const data = await response.json();
+  const trips = [data.trip,
+    ...(data.alternates || []).map((alternate) => alternate.trip)];
+  const candidates = [];
+  for (const trip of trips) {
+    if (!trip || !trip.legs || !trip.legs.length) continue;
+    const shape = trip.legs[0].shape || "";
+    const points = shape ? decodePolyline6(shape) : [];
+    if (points.length < 2) continue;
+    candidates.push({
+      points, shape,
+      distanceM: (trip.summary.length || 0) * 1000,
+      durationSec: trip.summary.time || 0,
+    });
+  }
+  if (!candidates.length) {
+    throw new Error("ルートが見つかりませんでした。地点を確認してください。");
+  }
+  return candidates;
+}
+
+async function fetchBridgesAndSteps(candidate) {
+  if (!candidate.shape) return null;
+  const payload = {
+    encoded_polyline: candidate.shape,
+    costing: "pedestrian",
+    shape_format: "polyline6",
+    filters: {
+      attributes: ["edge.bridge", "edge.use", "edge.names", "edge.length",
+        "edge.begin_shape_index", "edge.end_shape_index"],
+      action: "include",
+    },
+  };
+  await routeThrottle();
+  try {
+    const response = await fetch(
+      "https://valhalla1.openstreetmap.de/trace_attributes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json",
+          "X-Client-Id": "bonchan0171-ops.github.io" },
+        body: JSON.stringify(payload),
+      });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const cumulative = [0];
+    for (let i = 1; i < candidate.points.length; i++) {
+      cumulative.push(cumulative[i - 1] +
+        haversine(candidate.points[i - 1], candidate.points[i]));
+    }
+    const bridges = [];
+    let steps = 0, current = null;
+    const flush = () => {
+      if (!current) return;
+      const index = Math.min(current.begin, candidate.points.length - 1);
+      bridges.push({ name: current.name, lat: candidate.points[index].lat,
+        lon: candidate.points[index].lon, distanceM: cumulative[index],
+        lengthM: current.lengthM });
+      current = null;
+    };
+    for (const edge of data.edges || []) {
+      if (edge.use === "steps") steps++;
+      if (edge.bridge) {
+        const names = edge.names || [];
+        if (!current) {
+          current = { name: names[0] || null,
+            begin: edge.begin_shape_index || 0,
+            lengthM: (edge.length || 0) * 1000 };
+        } else {
+          current.lengthM += (edge.length || 0) * 1000;
+          if (!current.name && names.length) current.name = names[0];
+        }
+      } else {
+        flush();
+      }
+    }
+    flush();
+    return { bridges, steps };
+  } catch (error) {
+    return null;
+  }
+}
+
+function resampleRoutePoints(points, intervalM) {
+  const cumulative = [0];
+  for (let i = 1; i < points.length; i++) {
+    cumulative.push(cumulative[i - 1] + haversine(points[i - 1], points[i]));
+  }
+  const total = cumulative[cumulative.length - 1];
+  if (total <= 0) return [points[0]];
+  const sampled = [];
+  let segment = 0;
+  for (let mark = 0; mark < total; mark += intervalM) {
+    while (segment < points.length - 2 && cumulative[segment + 1] < mark) {
+      segment++;
+    }
+    const segLen = cumulative[segment + 1] - cumulative[segment];
+    const ratio = segLen > 0 ? (mark - cumulative[segment]) / segLen : 0;
+    sampled.push({
+      lat: points[segment].lat +
+        (points[segment + 1].lat - points[segment].lat) * ratio,
+      lon: points[segment].lon +
+        (points[segment + 1].lon - points[segment].lon) * ratio,
+    });
+  }
+  sampled.push(points[points.length - 1]);
+  return sampled;
+}
+
+function analyzeRouteCandidate(candidate, sampled, elevations, matched) {
+  const cumulative = [0];
+  for (let i = 1; i < sampled.length; i++) {
+    cumulative.push(cumulative[i - 1] + haversine(sampled[i - 1], sampled[i]));
+  }
+  const smoothed = elevations.map((_, i) => {
+    const window = elevations.slice(Math.max(0, i - 2),
+      Math.min(elevations.length, i + 3));
+    return window.reduce((sum, value) => sum + value, 0) / window.length;
+  });
+  let ascent = 0, descent = 0, gentle = 0, steep = 0;
+  const total = cumulative[cumulative.length - 1];
+  for (let i = 1; i < smoothed.length; i++) {
+    const diff = smoothed[i] - smoothed[i - 1];
+    if (diff > 0) ascent += diff; else descent -= diff;
+    const segment = cumulative[i] - cumulative[i - 1];
+    const gradient = segment > 0 ? Math.abs(diff) / segment * 100 : 0;
+    if (gradient <= 5) gentle += segment;
+    if (gradient > 100 / 12) steep += segment;
+  }
+  let steepest = 0, steepestAt = 0;
+  for (let i = 0; i < smoothed.length; i++) {
+    for (let j = i + 1; j < smoothed.length; j++) {
+      const distance = cumulative[j] - cumulative[i];
+      if (distance < 50) continue;
+      const gradient = Math.abs(smoothed[j] - smoothed[i]) / distance * 100;
+      if (gradient > steepest) { steepest = gradient; steepestAt = cumulative[i]; }
+      if (distance > 100) break;
+    }
+  }
+  const lowCandidates = [];
+  for (let i = 0; i < smoothed.length; i++) {
+    const left = [], right = [];
+    for (let j = 0; j < smoothed.length; j++) {
+      const gap = cumulative[i] - cumulative[j];
+      if (gap > 0 && gap <= 250) left.push(smoothed[j]);
+      if (gap < 0 && gap >= -250) right.push(smoothed[j]);
+    }
+    if (!left.length || !right.length) continue;
+    if (smoothed[i] > Math.min(...left) ||
+        smoothed[i] > Math.min(...right)) continue;
+    const depth = Math.min(Math.max(...left), Math.max(...right)) - smoothed[i];
+    if (depth < 1.5) continue;
+    lowCandidates.push({ lat: sampled[i].lat, lon: sampled[i].lon,
+      distanceM: cumulative[i], elevationM: smoothed[i], depthM: depth });
+  }
+  const lowSpots = [];
+  for (const spot of lowCandidates) {
+    const last = lowSpots[lowSpots.length - 1];
+    if (last && spot.distanceM - last.distanceM <= 200) {
+      if (spot.elevationM < last.elevationM) lowSpots[lowSpots.length - 1] = spot;
+    } else {
+      lowSpots.push(spot);
+    }
+  }
+  return {
+    candidate, sampled, elevations, ascent, descent,
+    steepest, steepestAt,
+    gentleShare: total > 0 ? gentle / total : 0,
+    steepShare: total > 0 ? steep / total : 0,
+    lowSpots,
+    bridges: matched ? matched.bridges : null,
+    steps: matched ? matched.steps : null,
+  };
+}
+
+routeSearchButton.addEventListener("click", async () => {
+  const fromText = routeFromInput.value.trim();
+  const toText = routeToInput.value.trim();
+  if (!fromText || !toText) {
+    routeResult.textContent = "出発地と目的地を入れてください。";
+    return;
+  }
+  routeSearchButton.disabled = true;
+  routeResult.textContent = "ルートを調べています…";
+  try {
+    const mode = routeModeSelect.value;
+    const start = await resolveRoutePlace(fromText);
+    const goal = await resolveRoutePlace(toText, start);
+    if (haversine(start, goal) > 50000) {
+      throw new Error("出発地と目的地が50 km以上離れています。同名の場所を" +
+        "取り違えている可能性があるため、地名に市名を付けるか" +
+        "「緯度,経度」で指定してください。");
+    }
+    let candidates = await fetchValhallaRoutes(start, goal, mode, null);
+    if (routeAvoidBridges.checked) {
+      const matched = await fetchBridgesAndSteps(candidates[0]);
+      const bridges = matched ? matched.bridges : [];
+      if (bridges.length) {
+        const polygons = bridges.map((bridge) => {
+          const dLat = 25 / 111320;
+          const dLon = 25 / (111320 *
+            Math.max(0.1, Math.cos(bridge.lat * Math.PI / 180)));
+          return [[bridge.lon - dLon, bridge.lat - dLat],
+            [bridge.lon + dLon, bridge.lat - dLat],
+            [bridge.lon + dLon, bridge.lat + dLat],
+            [bridge.lon - dLon, bridge.lat + dLat],
+            [bridge.lon - dLon, bridge.lat - dLat]];
+        });
+        candidates = await fetchValhallaRoutes(start, goal, mode, polygons);
+      }
+    }
+    const sampledList = candidates.map((candidate) =>
+      resampleRoutePoints(candidate.points, 25));
+    const allPoints = sampledList.flat();
+    const gsi = await fetchGsiElevations(allPoints);
+    if (!gsi) {
+      throw new Error("国土地理院の標高タイルを取得できませんでした。" +
+        "日本国内のルートか確認してください。");
+    }
+    let offset = 0;
+    const assessments = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const sampled = sampledList[i];
+      const elevations = gsi.elevations.slice(offset, offset + sampled.length);
+      offset += sampled.length;
+      const matched = await fetchBridgesAndSteps(candidates[i]);
+      assessments.push(
+        analyzeRouteCandidate(candidates[i], sampled, elevations, matched));
+    }
+    assessments.sort((a, b) => mode === "wheelchair" ?
+      (a.steepShare - b.steepShare) ||
+        ((a.steps === null ? 9999 : a.steps) -
+          (b.steps === null ? 9999 : b.steps)) ||
+        (a.steepest - b.steepest) ||
+        (a.candidate.durationSec - b.candidate.durationSec) :
+      ((a.bridges === null ? 9999 : a.bridges.length) -
+        (b.bridges === null ? 9999 : b.bridges.length)) ||
+        (a.lowSpots.length - b.lowSpots.length) ||
+        (a.candidate.durationSec - b.candidate.durationSec));
+    const mapEl = document.getElementById("map");
+    mapEl.style.display = "block";
+    if (!map) {
+      map = L.map("map");
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "© OpenStreetMap contributors", maxZoom: 19,
+      }).addTo(map);
+    }
+    if (routeLayer) routeLayer.remove();
+    routeLayer = L.layerGroup();
+    const colors = ["#1f77b4", "#ff7f0e", "#2ca02c"];
+    const lines = [];
+    assessments.forEach((assessment, index) => {
+      const color = colors[index % colors.length];
+      L.polyline(assessment.candidate.points.map((p) => [p.lat, p.lon]),
+        { color, weight: index === 0 ? 6 : 4,
+          opacity: index === 0 ? 0.95 : 0.6 }).addTo(routeLayer);
+      if (assessment.bridges) {
+        for (const bridge of assessment.bridges) {
+          L.circleMarker([bridge.lat, bridge.lon],
+            { color: "#9467bd", radius: 7 })
+            .bindTooltip("橋: " + (bridge.name || "名前不明") + "（候補" +
+              (index + 1) + "、" + (bridge.distanceM / 1000).toFixed(2) +
+              " km地点）").addTo(routeLayer);
+        }
+      }
+      for (const spot of assessment.lowSpots) {
+        L.circleMarker([spot.lat, spot.lon],
+          { color: "#17becf", radius: 7 })
+          .bindTooltip("低い区間（推定）: 候補" + (index + 1) + "、" +
+            (spot.distanceM / 1000).toFixed(2) + " km地点、標高約" +
+            spot.elevationM.toFixed(1) + " m").addTo(routeLayer);
+      }
+      const bridgeText = assessment.bridges === null ?
+        "橋: 照合できませんでした（不明）" :
+        "橋: " + assessment.bridges.length + " か所" +
+          (assessment.bridges.length ? "（" + assessment.bridges.map(
+            (bridge) => (bridge.distanceM / 1000).toFixed(2) + " km地点 " +
+              (bridge.name || "名前不明の橋")).join("、") + "）" : "");
+      const stepsText = assessment.steps === null ?
+        "階段: 照合できませんでした（不明）" :
+        "階段: " + assessment.steps + " 区間（OSM登録分）";
+      lines.push("候補" + (index + 1) + ": 距離 " +
+        (assessment.candidate.distanceM / 1000).toFixed(2) +
+        " km · 徒歩目安 約" +
+        Math.round(assessment.candidate.durationSec / 60) +
+        " 分 · 累積登り " + Math.round(assessment.ascent) +
+        " m · 累積下り " + Math.round(assessment.descent) +
+        " m · 一番急な坂 " + (assessment.steepestAt / 1000).toFixed(2) +
+        " km地点付近 約100 m平均で" + assessment.steepest.toFixed(1) +
+        " % · 坂の割合 5 %以下 " + Math.round(assessment.gentleShare * 100) +
+        " % / 約8.3 %超 " + Math.round(assessment.steepShare * 100) +
+        " % · " + bridgeText + " · " + stepsText +
+        " · 低い区間（推定） " + assessment.lowSpots.length + " か所" +
+        (assessment.lowSpots.length ? "（" + assessment.lowSpots.map(
+          (spot) => (spot.distanceM / 1000).toFixed(2) + " km地点 標高約" +
+            spot.elevationM.toFixed(1) + " m").join("、") + "）" : ""));
+    });
+    routeLayer.addTo(map);
+    map.fitBounds(L.latLngBounds(
+      assessments.flatMap((a) => a.candidate.points.map((p) => [p.lat, p.lon]))));
+    setTimeout(() => map.invalidateSize(), 0);
+    routeResult.textContent = "";
+    const heading = document.createElement("p");
+    heading.textContent = (mode === "wheelchair" ?
+      "車椅子/ベビーカールート（緩やかな順）: " :
+      "帰宅/避難ルート確認（橋・低い区間が少ない順）: ") +
+      start.name + " → " + goal.name + " · 標高: 国土地理院（標高タイル）" +
+      gsi.label + " · 地図の紫丸=橋、水色丸=低い区間（推定）";
+    routeResult.appendChild(heading);
+    for (const line of lines) {
+      const paragraph = document.createElement("p");
+      paragraph.textContent = line;
+      routeResult.appendChild(paragraph);
+    }
+  } catch (error) {
+    routeResult.textContent = String(error.message || error);
+  } finally {
+    routeSearchButton.disabled = false;
   }
 });
 </script>

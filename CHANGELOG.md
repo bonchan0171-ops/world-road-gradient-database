@@ -7,6 +7,31 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.14.0 - 2026-12-29
+
+### Added
+
+- Walking-route check （帰宅/避難ルート確認 and
+  車椅子/ベビーカールート）: `wrgd route --from 名古屋駅 --to 金山駅 名古屋市`
+  (place names or `lat,lon`) fetches up to three walking-route
+  candidates from the public Valhalla demo server (FOSSGIS, fair use)
+  with place search via Nominatim (OSMF, max 1 request/second), and
+  reports distance, walking-time estimate, cumulative ascent/descent,
+  the steepest slope over about 100 m, bridges and steps (matched via
+  Valhalla trace_attributes against OpenStreetMap data), and
+  low-lying sections estimated from GSI elevation tiles
+  （出典：国土地理院）. Evacuation mode ranks fewer bridges / fewer
+  low sections first; `--avoid-bridges` re-searches excluding the
+  first route's bridges. Wheelchair mode (`--mode wheelchair`) uses
+  Valhalla's wheelchair pedestrian type with hill avoidance and a
+  large step penalty, and ranks by steep-section share using the
+  sidewalk/ramp design guides (5 % / about 8.3 % = 1/12) as a rough
+  scale. The browser viewer gains the same check with a map
+  (purple = bridges, light blue = low sections). This is a
+  fair-weather planning aid: not a substitute for official hazard
+  maps or live closure information, and no guarantee of safety or
+  passability. In Python: `wrgd.route_check`.
+
 ## v1.13.0 - 2026-12-29
 
 ### Added
