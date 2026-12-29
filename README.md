@@ -69,6 +69,7 @@ This project is a good fit for:
 
 - 🚴 Cycling route analysis
 - 🥾 Hiking and mountain records
+- 🏃 Running and trail-running records
 - ⛷ Ski and snowboard run records
 - 🚗 Navigation and route planning
 - 🚛 Logistics optimization
@@ -91,6 +92,12 @@ WRGD currently supports:
 - Ski/snowboard mode (`--mode ski`, alias `--mode snowboard`): run
   count separated from lifts, total ski distance and vertical drop,
   steepest slope in degrees, and slope distribution
+- Runner mode (`--mode run`): hill-training record with cumulative
+  ascent, steepest hill, slope distribution （平坦 / ゆるい / 急）,
+  and a training level from ascent per km
+- Trail-running mode (`--mode trail`): cumulative ascent （累積標高）,
+  effort km (distance + ascent/100), highest point, steepest climb,
+  and the steepest descent
 - Share-card image of your result (distance, ascent, corners, hairpins,
   climb badge, bird's-eye view of the route) to post on social media
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30),
@@ -182,7 +189,8 @@ it and 50 m of descent after it. For fun, your total climb is also
 converted into Tokyo Towers (333 m) and Mt. Fujis (3776 m):
 "you climbed about 1.8 Tokyo Towers". In Python:
 `from wrgd.analysis import analyze_hike`. The browser viewer has a
-mode switch （自転車 / バイク / 山 / スキー/スノボ） with the same mountain record.
+mode switch （自転車 / バイク / 山 / スキー/スノボ / ランナー /
+トレイルラン） with the same mountain record.
 
 ```bash
 wrgd analyze --route hike.gpx --dem gsi --mode hike --share-card card.svg
@@ -209,6 +217,38 @@ browser viewer has a スキー/スノボ mode with the same run record.
 
 ```bash
 wrgd analyze --route ski.gpx --dem gsi --mode ski --share-card card.svg
+```
+
+Runners get a hill-training record instead: add `--mode run` and the
+report tells you the distance, cumulative ascent and descent, where
+the steepest hill was ("from 2.00 km, 300 m at an average of 10 %"),
+and how the course splits by slope — 平坦 (flat, under 3 %), ゆるい
+(gentle, 3–6 %), 急 (steep, 6 % or more), by distance share. A
+training level （平坦中心 / ゆるい坂練 / しっかり坂練 /
+激坂トレーニング） is estimated from ascent per km, and the total
+climb is converted into Tokyo Towers (333 m) for fun. In Python:
+`from wrgd.analysis import analyze_run`. The browser viewer has a
+ランナー mode with the same record.
+
+```bash
+wrgd analyze --route run.gpx --dem gsi --mode run --share-card card.svg
+```
+
+Trail runners get a different record: add `--mode trail` and the
+headline numbers are cumulative ascent （累積標高） and effort km —
+distance (km) + cumulative ascent (m) / 100, the usual
+trail-running measure of effective distance ("4.0 km with 140 m of
+climbing is really a 5.4 km effort"). The report also gives the
+highest point, the steepest climb, and the steepest descent (the
+leg-breaking downhill), both as the steepest average over about
+300 m. That is the difference from hike mode: hike mode is about
+reaching the summit and the course time, trail mode is about
+cumulative ascent and effort km. In Python:
+`from wrgd.analysis import analyze_trail`. The browser viewer has a
+トレイルラン mode with the same record.
+
+```bash
+wrgd analyze --route trail.gpx --dem gsi --mode trail --share-card card.svg
 ```
 
 Before you go, you can also check a course's slope in advance
@@ -242,7 +282,12 @@ In hike mode the card becomes a mountain record instead: a
 point, steepest section, and the course-time estimate. In
 ski/snowboard mode it becomes a run record: a "最大斜度◯度を滑走！"
 (steepest slope ridden!) badge, run count, ski distance, vertical
-drop, steepest slope, and your longest run
+drop, steepest slope, and your longest run. In run mode it becomes a
+hill-training record: a "累積◯◯mを駆け上がった！" badge, cumulative
+ascent/descent, steepest hill, steep-slope share, and the Tokyo
+Tower conversion. In trail mode it becomes a trail-running record:
+a "累積標高◯◯m制覇！" badge, cumulative ascent/descent, effort km,
+highest point, and steepest climb
 to `wrgd analyze` (the demo writes `share_card.svg` automatically).
 In Python: `from wrgd.visualization import write_share_card`.
 

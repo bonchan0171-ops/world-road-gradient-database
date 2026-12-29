@@ -35,9 +35,10 @@ small { color: #555; }
 climbs, and corners (for motorcycle riders: how many corners, hairpins,
 and how winding the road is). Switch the mode to 山 (hike) for a
 mountain record: summit check, steep sections, and a course-time
-estimate for hikers, or to スキー/スノボ (ski/snowboard) for a run
+estimate for hikers, to スキー/スノボ (ski/snowboard) for a run
 record: how many runs, the steepest slope in degrees, and the slope
-distribution. You can also download a share-card image
+distribution, to ランナー (run) for a hill-training record, or to
+トレイルラン (trail) for cumulative ascent and effort km. You can also download a share-card image
 (PNG) of the result — a bird's-eye view of the route lifted by its
 elevation and colored by gradient, so the corners and the ups and
 downs show in one picture — to post on social media. Everything runs in your browser; the file
@@ -56,7 +57,9 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 <label><input type="radio" name="mode" value="cycle" checked/> 自転車</label>
 <label><input type="radio" name="mode" value="ride"/> バイク</label>
 <label><input type="radio" name="mode" value="hike"/> 山</label>
-<label><input type="radio" name="mode" value="ski"/> スキー/スノボ</label></p>
+<label><input type="radio" name="mode" value="ski"/> スキー/スノボ</label>
+<label><input type="radio" name="mode" value="run"/> ランナー</label>
+<label><input type="radio" name="mode" value="trail"/> トレイルラン</label></p>
 <div id="gelande" style="margin:16px 0">
 <strong>ゲレンデ下調べ</strong>（滑る前にコースの斜度を確認）:
 <select id="gelande-resort"><option value="">ゲレンデを選ぶ</option></select>
@@ -564,6 +567,66 @@ function analyzeSki(cumulative, elevations) {
   };
 }
 
+// Python版 wrgd.analysis.run と同じ基準（坂道トレーニング／トレイルラン）。
+// 山モード（登頂・コースタイム）と違い、ランナーは坂の分布と評価、
+// トレイルランは累積標高とエフォートkmが主役。区分・評価は目安。
+function analyzeRunTrail(cumulative, elevations, ascent, descent) {
+  const windows = [];
+  let end = 0;
+  for (let start = 0; start < elevations.length - 1; start++) {
+    end = Math.max(end, start + 1);
+    while (end < elevations.length - 1 &&
+        cumulative[end] - cumulative[start] < 300) end++;
+    const distance = cumulative[end] - cumulative[start];
+    if (distance < 100) continue;
+    windows.push({
+      startKm: cumulative[start] / 1000,
+      distanceM: distance,
+      avg: (elevations[end] - elevations[start]) / distance * 100,
+    });
+  }
+  let steepestClimb = null, steepestDescent = null;
+  for (const w of windows) {
+    if (w.avg > 0 && (!steepestClimb || w.avg > steepestClimb.avg)) {
+      steepestClimb = w;
+    }
+    if (w.avg < 0 && (!steepestDescent || w.avg < steepestDescent.avg)) {
+      steepestDescent = w;
+    }
+  }
+  const bandDistances = { "平坦": 0, "ゆるい": 0, "急": 0 };
+  for (let i = 0; i < elevations.length - 1; i++) {
+    const distance = cumulative[i + 1] - cumulative[i];
+    const gradient = distance > 0 ?
+      (elevations[i + 1] - elevations[i]) / distance * 100 : 0;
+    const band = Math.abs(gradient) < 3 ? "平坦" :
+      Math.abs(gradient) < 6 ? "ゆるい" : "急";
+    bandDistances[band] += distance;
+  }
+  const bandTotal = Object.values(bandDistances).reduce((a, b) => a + b, 0);
+  const shares = {};
+  for (const name of Object.keys(bandDistances)) {
+    shares[name] = bandTotal > 0 ? bandDistances[name] / bandTotal : 0;
+  }
+  const distanceM = cumulative[cumulative.length - 1];
+  const ascentPerKm = distanceM > 0 ? ascent / (distanceM / 1000) : 0;
+  const trainingLevel = ascentPerKm < 5 ? "平坦中心" :
+    ascentPerKm < 15 ? "ゆるい坂練" :
+    ascentPerKm < 30 ? "しっかり坂練" : "激坂トレーニング";
+  let highestIndex = 0;
+  elevations.forEach((e, i) => {
+    if (e > elevations[highestIndex]) highestIndex = i;
+  });
+  return {
+    distanceM, ascent, descent, steepestClimb, steepestDescent, shares,
+    trainingLevel, ascentPerKm,
+    tokyoTowerCount: ascent / 333,
+    effortKm: distanceM / 1000 + ascent / 100,
+    highestElevation: elevations[highestIndex],
+    highestKm: cumulative[highestIndex] / 1000,
+  };
+}
+
 function drawProfile(cumulative, elevations, gradients) {
   const svg = document.getElementById("profile");
   const W = 1000, H = 300, ml = 60, mr = 20, mt = 20, mb = 40;
@@ -630,13 +693,23 @@ function downloadShareCard() {
   ctx.font = font(28);
   const hikeMode = currentMode === "hike";
   const skiMode = currentMode === "ski";
+  const runMode = currentMode === "run";
+  const trailMode = currentMode === "trail";
   const hike = hikeMode ?
     analyzeHike(d.cumulative, d.elevations, d.ascent, d.descent) : null;
   const ski = skiMode ? analyzeSki(d.cumulative, d.elevations) : null;
+  const runTrail = runMode || trailMode ?
+    analyzeRunTrail(d.cumulative, d.elevations, d.ascent, d.descent) : null;
   ctx.fillText(skiMode ? "滑走の記録" :
+    trailMode ? "トレイルランの記録" :
+    runMode ? "坂道トレーニングの記録" :
     hikeMode ? "山の記録" : "峠とコーナーの記録", 60, 140);
   let badge = null;
-  if (skiMode) {
+  if (trailMode) {
+    badge = "累積標高" + Math.round(runTrail.ascent) + "m制覇！";
+  } else if (runMode) {
+    badge = "累積" + Math.round(runTrail.ascent) + "mを駆け上がった！";
+  } else if (skiMode) {
     badge = ski.steepest ?
       "最大斜度" + Math.round(ski.steepest.angle) + "度を滑走！" : null;
   } else if (hikeMode) {
@@ -659,7 +732,7 @@ function downloadShareCard() {
     ctx.roundRect(800, 48, 340, 64, 32);
     ctx.fill();
     ctx.fillStyle = "#10222e";
-    ctx.font = font(32, true);
+    ctx.font = font(badge.length <= 11 ? 32 : 27, true);
     ctx.textAlign = "center";
     ctx.fillText(badge, 970, 91);
     ctx.textAlign = "left";
@@ -673,7 +746,7 @@ function downloadShareCard() {
   ctx.fill();
   ctx.fillStyle = "#b8cdd8";
   ctx.font = font(24);
-  ctx.fillText(hikeMode || skiMode ? "斜め上から見た山の形" : "斜め上から見た道の形",
+  ctx.fillText(hikeMode || skiMode || trailMode ? "斜め上から見た山の形" : "斜め上から見た道の形",
     panel.x + 24, panel.y + 36);
   const meanLat = d.points.reduce((sum, p) => sum + p.lat, 0) / d.points.length;
   const meanLon = d.points.reduce((sum, p) => sum + p.lon, 0) / d.points.length;
@@ -786,7 +859,7 @@ function downloadShareCard() {
     ctx.stroke();
   }
   // 急カーブ・ヘアピンの場所にリングを付ける（地図表示と同じ色）。
-  for (const corner of hikeMode || skiMode ? [] : d.corners) {
+  for (const corner of hikeMode || skiMode || runMode || trailMode ? [] : d.corners) {
     if (corner.category !== "sharp" && corner.category !== "hairpin") continue;
     let nearest = 0;
     let bestDistance = Infinity;
@@ -870,7 +943,25 @@ function downloadShareCard() {
     ctx.textAlign = "left";
   }
   const hairpins = d.corners.filter((c) => c.category === "hairpin").length;
-  const stats = skiMode ? [
+  const stats = trailMode ? [
+    ["距離", d.totalKm.toFixed(1) + " km"],
+    ["累積標高", Math.round(runTrail.ascent) + " m"],
+    ["累積下り", Math.round(runTrail.descent) + " m"],
+    ["エフォート", runTrail.effortKm.toFixed(1) + " km"],
+    ["最高点", Math.round(runTrail.highestElevation) + " m"],
+    ["一番キツい登り",
+      runTrail.steepestClimb ?
+        "平均" + Math.round(runTrail.steepestClimb.avg) + " %" : "なし"],
+  ] : runMode ? [
+    ["距離", d.totalKm.toFixed(1) + " km"],
+    ["累積登り", Math.round(runTrail.ascent) + " m"],
+    ["累積下り", Math.round(runTrail.descent) + " m"],
+    ["一番キツい坂",
+      runTrail.steepestClimb ?
+        "平均" + Math.round(runTrail.steepestClimb.avg) + " %" : "なし"],
+    ["急な坂の割合", Math.round(runTrail.shares["急"] * 100) + " %"],
+    ["東京タワー換算", "約" + runTrail.tokyoTowerCount.toFixed(1) + "個"],
+  ] : skiMode ? [
     ["滑走本数", ski.runCount + " 本"],
     ["滑った距離", (ski.skiDistanceM / 1000).toFixed(1) + " km"],
     ["滑り降りた高さ", Math.round(ski.verticalDropM) + " m"],
@@ -1156,6 +1247,57 @@ function render(name, points, source) {
     }
     skiSummary.textContent = text;
     stats.appendChild(skiSummary);
+  }
+
+  if (currentMode === "run") {
+    const run = analyzeRunTrail(cumulative, elevations, ascent, descent);
+    const runHeading = document.createElement("h3");
+    runHeading.textContent = "坂道トレーニングの記録（評価・坂の区分は目安です）";
+    stats.appendChild(runHeading);
+    const runSummary = document.createElement("p");
+    let text = "距離 " + totalKm.toFixed(2) + " km · 累積登り " +
+      Math.round(ascent) + " m · 累積下り " + Math.round(descent) + " m";
+    if (run.steepestClimb) {
+      text += " · 一番キツい坂: " + run.steepestClimb.startKm.toFixed(2) +
+        " km地点から" + Math.round(run.steepestClimb.distanceM) +
+        " mの間、平均" + run.steepestClimb.avg.toFixed(1) + " %の登り";
+    }
+    text += " · 坂の分布（距離の割合）: " +
+      ["平坦", "ゆるい", "急"].map((name) =>
+        name + " " + Math.round(run.shares[name] * 100) + " %").join(" / ") +
+      " · 坂道トレーニング評価: " + run.trainingLevel +
+      "（1 kmあたり登り" + Math.round(run.ascentPerKm) + " m）" +
+      " · 登った高さは東京タワー（333 m）約" +
+      run.tokyoTowerCount.toFixed(1) + "個分";
+    runSummary.textContent = text;
+    stats.appendChild(runSummary);
+  }
+
+  if (currentMode === "trail") {
+    const trail = analyzeRunTrail(cumulative, elevations, ascent, descent);
+    const trailHeading = document.createElement("h3");
+    trailHeading.textContent = "トレイルランの記録";
+    stats.appendChild(trailHeading);
+    const trailSummary = document.createElement("p");
+    let text = "距離 " + totalKm.toFixed(2) + " km · 累積標高（登り） " +
+      Math.round(ascent) + " m · 累積下り " + Math.round(descent) + " m" +
+      " · エフォートkm " + trail.effortKm.toFixed(1) +
+      " km（距離＋累積標高÷100、トレイルランニングで一般的な実質距離）" +
+      " · 最高点 " + Math.round(trail.highestElevation) + " m（" +
+      trail.highestKm.toFixed(2) + " km地点）";
+    if (trail.steepestClimb) {
+      text += " · 一番キツい登り: " + trail.steepestClimb.startKm.toFixed(2) +
+        " km地点から" + Math.round(trail.steepestClimb.distanceM) +
+        " mの間、平均" + trail.steepestClimb.avg.toFixed(1) + " %の登り";
+    }
+    if (trail.steepestDescent) {
+      text += " · 一番急な下り（脚に来る下り）: " +
+        trail.steepestDescent.startKm.toFixed(2) + " km地点から" +
+        Math.round(trail.steepestDescent.distanceM) + " mの間、平均" +
+        Math.abs(trail.steepestDescent.avg).toFixed(1) + " %の下り";
+    }
+    trailSummary.textContent = text;
+    stats.appendChild(trailSummary);
   }
 
   lastRender = { name, points, source };
