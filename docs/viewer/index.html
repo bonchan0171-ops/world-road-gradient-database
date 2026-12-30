@@ -90,6 +90,24 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 ありません。ルート・地名: © OpenStreetMap contributors (ODbL) /
 Valhalla (FOSSGIS) / Nominatim。標高: 国土地理院（標高タイル）。</small>
 </div>
+<div id="timeline" style="margin:16px 0">
+<strong>Googleマップ タイムライン履歴</strong>
+（過去の移動経路を地図に重ねて表示）:<br/>
+<input id="timeline-file" type="file" accept=".json,application/json"/>
+<label>開始 <input id="timeline-from" type="date"/></label>
+<label>終了 <input id="timeline-to" type="date"/></label>
+<button id="timeline-apply" type="button">期間で絞り込む</button>
+<button id="timeline-card" type="button" style="display:none">場所を伏せた記録カード（PNG）</button>
+<div id="timeline-result"></div>
+<small>プライバシー: ファイルの処理はこのブラウザの中だけで完結し、
+位置データは外部へ送信しません（標高取得も行いません）。
+地名・場所名は読み取らず、記録カードにも地名・座標・地図は
+入れません。地図タイルの表示では、表示範囲のタイルが
+OpenStreetMapのサーバーへリクエストされます。
+対応形式: Android書き出し Timeline.json、iPhone書き出し
+location-history.json、旧Takeoutの Records.json /
+Semantic Location History。</small>
+</div>
 <div id="drop">Drop a .gpx file here, or click to choose one</div>
 <input type="file" id="file" accept=".gpx" hidden/>
 <p id="status"></p>
@@ -1848,6 +1866,273 @@ routeSearchButton.addEventListener("click", async () => {
     routeSearchButton.disabled = false;
   }
 });
+
+// ---- Googleマップ タイムライン履歴（ブラウザ内だけで処理） ----
+// Python版 wrgd.timeline と同じ形式判定。位置データは外部へ送らない。
+const timelineFileInput = document.getElementById("timeline-file");
+const timelineFromInput = document.getElementById("timeline-from");
+const timelineToInput = document.getElementById("timeline-to");
+const timelineApplyButton = document.getElementById("timeline-apply");
+const timelineCardButton = document.getElementById("timeline-card");
+const timelineResult = document.getElementById("timeline-result");
+let timelineData = null;
+let timelineSummary = null;
+
+function parseTimelineCoordinate(value) {
+  if (typeof value === "string") {
+    const match = value.trim().match(
+      /^(?:geo:)?\s*(-?\d+(?:\.\d+)?)\s*°?\s*,\s*(-?\d+(?:\.\d+)?)\s*°?$/);
+    if (!match) return null;
+    const lat = parseFloat(match[1]), lon = parseFloat(match[2]);
+    return validTimelinePoint(lat, lon) ? { lat, lon } : null;
+  }
+  if (value && typeof value === "object") {
+    if (value.latLng !== undefined) return parseTimelineCoordinate(value.latLng);
+    if (value.LatLng !== undefined) return parseTimelineCoordinate(value.LatLng);
+    const lat = parseFloat(value.latitude ?? value.lat);
+    const lon = parseFloat(value.longitude ?? value.lng ?? value.lon);
+    return validTimelinePoint(lat, lon) ? { lat, lon } : null;
+  }
+  return null;
+}
+function validTimelinePoint(lat, lon) {
+  return Number.isFinite(lat) && Number.isFinite(lon) &&
+    Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
+}
+function e7ToDegrees(value, limit) {
+  let number = parseFloat(value);
+  if (!Number.isFinite(number)) return null;
+  if (Math.abs(number) > limit * 1e7) number -= 2 ** 32;
+  const result = number / 1e7;
+  return Math.abs(result) <= limit ? result : null;
+}
+function parseTimelineTime(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number" || /^\d+$/.test(String(value).trim())) {
+    const date = new Date(parseFloat(value));
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+function parseSemanticSegments(segments, data) {
+  for (const segment of segments) {
+    if (!segment || typeof segment !== "object") { data.skipped++; continue; }
+    const start = parseTimelineTime(segment.startTime);
+    if (Array.isArray(segment.timelinePath) && segment.timelinePath.length) {
+      const points = [];
+      for (const entry of segment.timelinePath) {
+        const coord = parseTimelineCoordinate(entry && entry.point);
+        if (!coord) { data.skipped++; continue; }
+        let time = parseTimelineTime(entry.time);
+        if (!time && start) {
+          const offset = parseFloat(entry.durationMinutesOffsetFromStartTime);
+          time = Number.isFinite(offset)
+            ? new Date(start.getTime() + offset * 60000) : start;
+        }
+        points.push({ ...coord, time });
+      }
+      if (points.length) data.segments.push(points);
+      continue;
+    }
+    if (segment.visit) { data.visitCount++; continue; }
+    if (segment.activity) {
+      const from = parseTimelineCoordinate(segment.activity.start);
+      const to = parseTimelineCoordinate(segment.activity.end);
+      if (from && to) {
+        data.segments.push([
+          { ...from, time: start },
+          { ...to, time: parseTimelineTime(segment.endTime) }]);
+      } else data.skipped++;
+      continue;
+    }
+    data.skipped++;
+  }
+}
+function parseTimelinePayload(payload) {
+  const data = { formatName: "", segments: [], visitCount: 0, skipped: 0 };
+  if (Array.isArray(payload)) {
+    data.formatName = "iPhone書き出し（location-history.json）";
+    parseSemanticSegments(payload, data);
+  } else if (payload && Array.isArray(payload.semanticSegments)) {
+    data.formatName = "Android書き出し（Timeline.json）";
+    parseSemanticSegments(payload.semanticSegments, data);
+    if (!data.segments.length && Array.isArray(payload.rawSignals)) {
+      const points = [];
+      for (const signal of payload.rawSignals) {
+        const position = signal && signal.position;
+        if (!position) continue;
+        const coord = parseTimelineCoordinate(position.LatLng ?? position.latLng);
+        if (coord) points.push({ ...coord, time: parseTimelineTime(position.timestamp) });
+      }
+      if (points.length) data.segments.push(points);
+    }
+  } else if (payload && Array.isArray(payload.locations)) {
+    data.formatName = "旧Takeout Records.json";
+    const points = [];
+    for (const entry of payload.locations) {
+      const lat = e7ToDegrees(entry.latitudeE7, 90);
+      const lon = e7ToDegrees(entry.longitudeE7, 180);
+      if (lat === null || lon === null || !validTimelinePoint(lat, lon)) {
+        data.skipped++; continue;
+      }
+      points.push({ lat, lon,
+        time: parseTimelineTime(entry.timestamp ?? entry.timestampMs) });
+    }
+    points.sort((a, b) => (a.time || 0) - (b.time || 0));
+    let current = [];
+    for (const point of points) {
+      const prev = current[current.length - 1];
+      if (prev && prev.time && point.time &&
+          point.time - prev.time > 6 * 3600 * 1000) {
+        data.segments.push(current); current = [];
+      }
+      current.push(point);
+    }
+    if (current.length) data.segments.push(current);
+  } else if (payload && Array.isArray(payload.timelineObjects)) {
+    data.formatName = "旧Takeout Semantic Location History";
+    for (const item of payload.timelineObjects) {
+      if (item.placeVisit) { data.visitCount++; continue; }
+      const segment = item.activitySegment;
+      if (!segment) { data.skipped++; continue; }
+      const start = parseTimelineTime(segment.duration?.startTimestamp);
+      const points = [];
+      for (const waypoint of segment.waypointPath?.waypoints || []) {
+        const lat = e7ToDegrees(waypoint.latE7, 90);
+        const lon = e7ToDegrees(waypoint.lngE7, 180);
+        if (lat !== null && lon !== null) points.push({ lat, lon, time: start });
+      }
+      if (!points.length) {
+        for (const key of ["startLocation", "endLocation"]) {
+          const loc = segment[key] || {};
+          const lat = e7ToDegrees(loc.latitudeE7, 90);
+          const lon = e7ToDegrees(loc.longitudeE7, 180);
+          if (lat !== null && lon !== null) points.push({ lat, lon, time: start });
+        }
+      }
+      if (points.length) data.segments.push(points); else data.skipped++;
+    }
+  } else {
+    throw new Error("Googleマップ タイムラインの形式として認識できませんでした。");
+  }
+  if (!data.segments.length) throw new Error("移動経路が見つかりませんでした。");
+  return data;
+}
+function summarizeTimeline(data) {
+  let distance = 0, pointCount = 0;
+  const days = new Set();
+  let start = null, end = null;
+  for (const segment of data.segments) {
+    pointCount += segment.length;
+    for (let i = 1; i < segment.length; i++) {
+      const step = haversine(segment[i - 1], segment[i]);
+      if (step <= 100000) distance += step;
+    }
+    for (const point of segment) {
+      if (!point.time) continue;
+      days.add(point.time.toDateString());
+      if (!start || point.time < start) start = point.time;
+      if (!end || point.time > end) end = point.time;
+    }
+  }
+  return { distance, pointCount, activeDays: days.size, start, end,
+    segmentCount: data.segments.length, visitCount: data.visitCount };
+}
+function thinTimelineSegments(segments, maxPoints) {
+  const total = segments.reduce((sum, seg) => sum + seg.length, 0);
+  if (total <= maxPoints) return segments;
+  const step = Math.ceil(total / maxPoints);
+  return segments.map((segment) => {
+    const kept = segment.filter((_, i) => i % step === 0);
+    if (segment.length && kept[kept.length - 1] !== segment[segment.length - 1]) {
+      kept.push(segment[segment.length - 1]);
+    }
+    return kept;
+  });
+}
+function renderTimeline() {
+  if (!timelineData) return;
+  const from = timelineFromInput.value
+    ? new Date(timelineFromInput.value + "T00:00:00") : null;
+  const to = timelineToInput.value
+    ? new Date(timelineToInput.value + "T23:59:59") : null;
+  const filtered = { ...timelineData, segments: timelineData.segments
+    .map((segment) => segment.filter((point) =>
+      (!from && !to) || (point.time &&
+        (!from || point.time >= from) && (!to || point.time <= to))))
+    .filter((segment) => segment.length) };
+  if (!filtered.segments.length) {
+    timelineResult.textContent = "指定期間に移動経路がありませんでした。";
+    timelineCardButton.style.display = "none";
+    return;
+  }
+  timelineSummary = summarizeTimeline(filtered);
+  const mapEl = document.getElementById("map");
+  mapEl.style.display = "block";
+  if (!map) {
+    map = L.map("map");
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "© OpenStreetMap contributors", maxZoom: 19,
+    }).addTo(map);
+  }
+  if (routeLayer) routeLayer.remove();
+  routeLayer = L.layerGroup();
+  // よく通る道が濃くなるよう、半透明の線を重ねて描く。
+  const bounds = [];
+  for (const segment of thinTimelineSegments(filtered.segments, 30000)) {
+    const latlngs = segment.map((point) => [point.lat, point.lon]);
+    bounds.push(...latlngs);
+    L.polyline(latlngs, { color: "#e6550d", weight: 3, opacity: 0.35 })
+      .addTo(routeLayer);
+  }
+  routeLayer.addTo(map);
+  if (bounds.length) map.fitBounds(bounds);
+  const fmt = (date) => date ? date.toLocaleDateString("ja-JP") : "不明";
+  timelineResult.textContent =
+    timelineData.formatName + " / 期間 " + fmt(timelineSummary.start) +
+    "〜" + fmt(timelineSummary.end) + " / 移動日数 " +
+    timelineSummary.activeDays + "日 / 総距離 約" +
+    (timelineSummary.distance / 1000).toFixed(1) + "km / 経路 " +
+    timelineSummary.segmentCount + "件 / 滞在の記録 " +
+    timelineSummary.visitCount + "件（場所は表示しません）";
+  timelineCardButton.style.display = "";
+}
+timelineFileInput.addEventListener("change", async () => {
+  const file = timelineFileInput.files[0];
+  if (!file) return;
+  timelineResult.textContent = "読み込み中…（ブラウザ内だけで処理します）";
+  try {
+    // 大きなファイルでも固まりにくいよう、読み込み後に間引いて描画する。
+    const payload = JSON.parse(await file.text());
+    timelineData = parseTimelinePayload(payload);
+    renderTimeline();
+  } catch (error) {
+    timelineResult.textContent = String(error.message || error);
+  }
+});
+timelineApplyButton.addEventListener("click", renderTimeline);
+timelineCardButton.addEventListener("click", () => {
+  if (!timelineSummary) return;
+  // 場所が特定できないよう、地名・座標・地図は入れず集計だけを描く。
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200; canvas.height = 630;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#10222e"; ctx.fillRect(0, 0, 1200, 630);
+  ctx.fillStyle = "#ffffff"; ctx.font = "bold 64px sans-serif";
+  ctx.fillText("移動の記録", 80, 150);
+  ctx.font = "48px sans-serif";
+  ctx.fillText("総距離 約" + (timelineSummary.distance / 1000).toFixed(1) + " km", 80, 280);
+  ctx.fillText("移動日数 " + timelineSummary.activeDays + " 日", 80, 380);
+  ctx.fillText("経路 " + timelineSummary.segmentCount + " 件", 80, 480);
+  ctx.font = "32px sans-serif"; ctx.fillStyle = "#9fb3c8";
+  ctx.fillText("WRGD（場所は伏せています）", 80, 570);
+  const link = document.createElement("a");
+  link.download = "wrgd-timeline-card.png";
+  link.href = canvas.toDataURL("image/png");
+  link.click();
+});
+
 </script>
 </body>
 </html>
