@@ -106,6 +106,10 @@ WRGD currently supports:
 - Google Maps Timeline import (`wrgd timeline`): past routes as a
   heatmap-style overlay, period filtering, totals without place
   names or coordinates; processed locally only
+- Ekiden course preview (`wrgd ekiden`): section-by-section hills and
+  Tour-de-France-style category guide for 箱根駅伝、ニューイヤー駅伝、
+  出雲駅伝、全日本大学駅伝、全国高校駅伝（男子・女子）, plus a
+  Hakone 5th-section （山登り） time simulator from your flat pace
 - DEM (GeoTIFF) loading
 - Elevation lookup from latitude and longitude
 - Haversine distance calculation
@@ -326,6 +330,38 @@ sends coordinates to the GSI tile server only when you explicitly add
 wrgd timeline Timeline.json
 wrgd timeline Timeline.json --from 2026-01-01 --to 2026-06-30
 wrgd timeline Timeline.json --dem gsi   # adds ascent/descent estimates
+```
+
+Ekiden season? Preview each section's hills （駅伝コース下調べ）:
+pick a race and a section in the browser viewer, or from the CLI, and
+WRGD shows the distance, cumulative ascent/descent, the steepest hill
+(average over about 300 m), the gradient distribution, and a
+Tour-de-France-style category guide (HC / 1–4級, from cumulative
+ascent — an estimate, not an official rating), with the section line
+on the map and an elevation profile. Bundled races: 箱根駅伝 (10
+sections), ニューイヤー駅伝 (7), 出雲駅伝 (6), 全日本大学駅伝 (8),
+全国高校駅伝・男子 (7) and ・女子 (5). Section lines are approximate
+lines built by connecting relay points and main passing places
+(public information) along OpenStreetMap roads
+(© OpenStreetMap contributors, ODbL); elevation profiles were sampled
+about every 100 m from the GSI elevation tiles （出典：国土地理院）.
+**The lines and elevations are approximate estimates and differ from
+the actual racing line and official elevation figures.** Official
+section distances are from each race's public information
+(checked December 2026).
+
+The Hakone 5th-section simulator （山登り5区シミュレーター） estimates
+your section time from a flat pace: gradient slows you down according
+to the energy-cost regression of Minetti et al. (2002, Journal of
+Applied Physiology), with the downhill speed-up capped at 15 % and
+the uphill slowdown capped at 3× — a rough guide; wind, temperature,
+and condition change the real time.
+
+```bash
+wrgd ekiden                          # list races
+wrgd ekiden --race hakone            # list sections with categories
+wrgd ekiden --race hakone --section 5区
+wrgd ekiden --pace 4:30              # simulate Hakone 5th section
 ```
 
 Want to show off the ride? Make a share card: one picture whose hero is

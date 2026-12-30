@@ -23,6 +23,24 @@ from wrgd.app import (
     to_builder_coordinates,
 )
 from wrgd.demo import run_demo
+from wrgd.ekiden import (
+    ATTRIBUTION as EKIDEN_ATTRIBUTION,
+)
+from wrgd.ekiden import (
+    DISCLAIMER as EKIDEN_DISCLAIMER,
+)
+from wrgd.ekiden import (
+    GRADIENT_BANDS,
+    analyze_section,
+    find_race,
+    find_section,
+    format_pace,
+    format_time,
+    hakone_fifth_section,
+    load_races,
+    parse_pace,
+    simulate_section,
+)
 from wrgd.gelande import (
     ATTRIBUTION as GELANDE_ATTRIBUTION,
 )
@@ -458,6 +476,101 @@ def run_route_check(args: argparse.Namespace) -> None:
         print(ROUTE_ATTRIBUTION)
     except (ValueError, RuntimeError) as error:
         print(f"Error: {error}")
+
+
+def run_ekiden(args: argparse.Namespace) -> None:
+    """駅伝コース下調べと山登り5区シミュレーターを表示する。"""
+    if args.pace is not None:
+        section = hakone_fifth_section()
+        try:
+            pace = parse_pace(args.pace)
+            result = simulate_section(section, pace)
+        except ValueError as error:
+            print(f"Error: {error}")
+            return
+        print("山登り5区シミュレーター（箱根駅伝5区 小田原→芦ノ湖、目安）")
+        print(f"  平地ペース: {format_pace(result.flat_pace_sec_per_km)}")
+        print(
+            f"  試算タイム: {format_time(result.total_time_sec)}"
+            f"（概略線{result.distance_m / 1000:.1f} km、"
+            f"累積登り約{result.ascent_m:.0f} m）"
+        )
+        print(
+            f"  一番遅い1km: {result.slowest_km} km目"
+            f"（{format_pace(result.slowest_pace_sec_per_km)}）"
+        )
+        print("  1kmラップ:")
+        for index, split in enumerate(result.km_splits_sec, start=1):
+            print(f"    {index:2d} km: {format_time(split)}")
+        print(
+            "  推定モデル: Minetti et al. (2002) の勾配-エネルギーコスト式。"
+            "風・気温・体調などで実際のタイムは変わります。"
+        )
+        print(EKIDEN_DISCLAIMER)
+        print(EKIDEN_ATTRIBUTION)
+        return
+    if args.race is None:
+        print("駅伝コース下調べ（対象大会）:")
+        for race in load_races():
+            total_km = sum(s.official_km for s in race.sections)
+            print(
+                f"  {race.race_id:14s} {race.name}"
+                f"（{len(race.sections)}区間・公式{total_km:.1f} km）"
+            )
+        print("使い方: wrgd ekiden --race hakone [--section 5区]")
+        print("山登り5区シミュレーター: wrgd ekiden --pace 4:30")
+        print(EKIDEN_DISCLAIMER)
+        print(EKIDEN_ATTRIBUTION)
+        return
+    race = find_race(args.race)
+    if race is None:
+        print(f"Error: 大会が見つかりません: {args.race}")
+        return
+    if args.section is None:
+        print(f"{race.name} の区間（格付けは目安です）:")
+        for section in race.sections:
+            analysis = analyze_section(section)
+            print(
+                f"  {section.name} {section.start}→{section.goal}"
+                f" 公式{section.official_km:.1f} km"
+                f" 累積登り約{analysis.ascent_m:.0f} m"
+                f" 格付け{analysis.category}"
+            )
+        print(EKIDEN_DISCLAIMER)
+        print(EKIDEN_ATTRIBUTION)
+        return
+    section = find_section(race, args.section)
+    if section is None:
+        print(f"Error: 区間が見つかりません: {args.section}")
+        return
+    analysis = analyze_section(section)
+    print(f"{race.name} {section.name} {section.start}→{section.goal}（推定）")
+    print(
+        f"  距離      : 公式{analysis.official_km:.1f} km"
+        f"（概略線{analysis.distance_m / 1000:.1f} km）"
+    )
+    print(
+        f"  累積登り/下り: 約{analysis.ascent_m:.0f} m / "
+        f"約{analysis.descent_m:.0f} m"
+    )
+    print(
+        f"  標高      : 約{analysis.min_elevation_m:.0f}〜"
+        f"{analysis.max_elevation_m:.0f} m"
+    )
+    print(
+        f"  一番キツい坂: {analysis.steepest_at_m / 1000:.1f} km地点付近、"
+        f"約300 m平均で{analysis.steepest_gradient_pct:.1f} %"
+    )
+    bands = " / ".join(
+        f"{label} {share * 100:.0f}%"
+        for (label, _limit), share in zip(
+            GRADIENT_BANDS, analysis.band_shares, strict=True
+        )
+    )
+    print(f"  勾配分布  : {bands}")
+    print(f"  格付け    : {analysis.category}（目安、公式ではありません）")
+    print(EKIDEN_DISCLAIMER)
+    print(EKIDEN_ATTRIBUTION)
 
 
 def run_timeline(args: argparse.Namespace) -> None:
@@ -980,6 +1093,23 @@ def main() -> None:
         help="Cache directory for GSI tiles (default: ~/.cache/wrgd/dem)",
     )
 
+    ekiden_parser = subparsers.add_parser(
+        "ekiden",
+        help="駅伝コース下調べと山登り5区シミュレーター",
+    )
+    ekiden_parser.add_argument(
+        "--race",
+        help="大会IDまたは名前（省略で一覧表示。例: hakone）",
+    )
+    ekiden_parser.add_argument(
+        "--section",
+        help="区間名（例: 5区。指定すると坂を解析）",
+    )
+    ekiden_parser.add_argument(
+        "--pace",
+        help="平地ペース（例: 4:30）。箱根5区のタイムを試算する",
+    )
+
     demo_parser = subparsers.add_parser(
         "demo",
         help="Run a zero-setup demo with synthetic data (no input files needed)",
@@ -1031,6 +1161,10 @@ def main() -> None:
 
     if args.command == "timeline":
         run_timeline(args)
+        return
+
+    if args.command == "ekiden":
+        run_ekiden(args)
         return
 
     if args.topology_json and not args.network:

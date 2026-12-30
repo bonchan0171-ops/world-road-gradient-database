@@ -7,6 +7,36 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.16.0 - 2026-12-30
+
+### Added
+
+- Ekiden course preview （駅伝コース下調べ） and Hakone 5th-section
+  simulator （山登り5区シミュレーター）: `wrgd ekiden` lists six
+  bundled races — 箱根駅伝 (10 sections), ニューイヤー駅伝 (7),
+  出雲駅伝 (6), 全日本大学駅伝 (8), 全国高校駅伝・男子 (7) and
+  ・女子 (5) — and `--race hakone --section 5区` reports the
+  distance, cumulative ascent/descent, steepest hill (about 300 m
+  average), gradient distribution, and a Tour-de-France-style
+  category guide (HC / 1–4級 from cumulative ascent; an estimate,
+  not an official rating). Section lines are approximate lines built
+  by connecting relay points and main passing places (public
+  information) along OpenStreetMap roads
+  (© OpenStreetMap contributors, ODbL); elevation profiles were
+  sampled about every 100 m from the GSI elevation tiles
+  （出典：国土地理院） and are bundled, so no download is needed.
+  Lines and elevations are approximate and differ from the actual
+  racing line and official figures; official section distances are
+  from each race's public information (checked December 2026).
+  `wrgd ekiden --pace 4:30` simulates the Hakone 5th section
+  （小田原→芦ノ湖） from a flat pace using the gradient
+  energy-cost regression of Minetti et al. (2002), with downhill
+  speed-up capped at 15 % and uphill slowdown capped at 3×,
+  printing the estimated time and 1 km splits. The browser viewer
+  gains an ekiden section with race/section pickers, the section
+  line on the map, an elevation-profile chart, and the simulator.
+  In Python: `wrgd.ekiden`.
+
 ## v1.15.0 - 2026-12-30
 
 ### Added

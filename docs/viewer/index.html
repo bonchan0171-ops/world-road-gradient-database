@@ -69,6 +69,25 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 斜度の区分（20度未満=初級、20〜30度=中級、30度以上=上級）は目安で、
 公式の難易度表示ではありません。</small>
 </div>
+<div id="ekiden" style="margin:16px 0">
+<strong>駅伝コース下調べ</strong>（区間ごとの坂と格付けを確認）:
+<select id="ekiden-race"><option value="">大会を選ぶ</option></select>
+<select id="ekiden-section" disabled><option value="">区間を選ぶ</option></select>
+<p id="ekiden-result"></p>
+<canvas id="ekiden-profile" width="720" height="180" style="display:none;max-width:100%"></canvas>
+<div>
+<strong>山登り5区シミュレーター</strong>（箱根駅伝5区）:
+平地ペース <input id="ekiden-pace" type="text" value="4:30" size="6"/> /km
+<button id="ekiden-simulate" type="button">タイムを試算</button>
+<p id="ekiden-sim-result"></p>
+</div>
+<small>区間の線と標高は概略・推定であり、実際の走行ラインや公式の
+高低差とは異なります。格付け（HC/1〜4級）は累積登りから求めた目安で、
+公式の格付けではありません。シミュレーターはMinetti et al. (2002) の
+勾配-エネルギーコスト式による目安です。コースの線:
+© OpenStreetMap contributors (ODbL) を基に作成した概略線 /
+標高: 国土地理院（標高タイル）。</small>
+</div>
 <div id="route-check" style="margin:16px 0">
 <strong>帰宅/避難ルート確認・車椅子/ベビーカールート</strong>
 （平時に下調べする補助の道具です）:<br/>
@@ -1447,6 +1466,210 @@ courseSelect.addEventListener("change", async () => {
       level + "の目安）· 標高: 国土地理院（標高タイル）" + gsi.label;
   } catch (error) {
     gelandeResult.textContent = String(error.message || error);
+  }
+});
+
+// 駅伝コース下調べと山登り5区シミュレーター:
+// 同梱の概略線（OpenStreetMap由来）と標高プロファイル（国土地理院
+// 標高タイルから作成）を使う。Python版 wrgd.ekiden と同じ判定基準。
+let ekidenData = null;
+const ekidenRaceSelect = document.getElementById("ekiden-race");
+const ekidenSectionSelect = document.getElementById("ekiden-section");
+const ekidenResult = document.getElementById("ekiden-result");
+const ekidenProfileCanvas = document.getElementById("ekiden-profile");
+
+async function loadEkiden() {
+  if (ekidenData) return ekidenData;
+  const response = await fetch("ekiden.json");
+  if (!response.ok) throw new Error("駅伝データを読み込めませんでした。");
+  ekidenData = await response.json();
+  for (const race of ekidenData.races) {
+    const option = document.createElement("option");
+    option.value = race.id;
+    option.textContent = race.name + "（" + race.sections.length + "区間）";
+    ekidenRaceSelect.appendChild(option);
+  }
+  return ekidenData;
+}
+ekidenRaceSelect.addEventListener("focus", () => {
+  loadEkiden().catch((error) => { ekidenResult.textContent = String(error.message || error); });
+});
+ekidenRaceSelect.addEventListener("change", async () => {
+  ekidenSectionSelect.textContent = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "区間を選ぶ";
+  ekidenSectionSelect.appendChild(placeholder);
+  ekidenSectionSelect.disabled = true;
+  if (!ekidenRaceSelect.value) return;
+  const data = await loadEkiden();
+  const race = data.races.find((r) => r.id === ekidenRaceSelect.value);
+  for (const section of race.sections) {
+    const option = document.createElement("option");
+    option.value = section.name;
+    option.textContent = section.name + " " + section.start + "→" + section.goal +
+      "（公式" + section.official_km + " km）";
+    ekidenSectionSelect.appendChild(option);
+  }
+  ekidenSectionSelect.disabled = false;
+});
+
+function ekidenAnalyze(profile) {
+  let ascent = 0, descent = 0, reference = profile[0][1];
+  for (const [, elev] of profile.slice(1)) {
+    const diff = elev - reference;
+    if (diff >= 3) { ascent += diff; reference = elev; }
+    else if (diff <= -3) { descent += -diff; reference = elev; }
+  }
+  let steepest = 0, steepestAt = 0;
+  for (let i = 0; i < profile.length; i++) {
+    for (let j = i + 1; j < profile.length; j++) {
+      const run = profile[j][0] - profile[i][0];
+      if (run < 240) continue;
+      const gradient = (profile[j][1] - profile[i][1]) / run * 100;
+      if (gradient > steepest) { steepest = gradient; steepestAt = profile[i][0]; }
+      if (run >= 300) break;
+    }
+  }
+  const bands = [0, 0, 0];
+  for (let i = 1; i < profile.length; i++) {
+    const run = profile[i][0] - profile[i - 1][0];
+    if (run <= 0) continue;
+    const gradient = Math.abs(profile[i][1] - profile[i - 1][1]) / run * 100;
+    bands[gradient < 3 ? 0 : gradient < 6 ? 1 : 2] += run;
+  }
+  const distance = profile[profile.length - 1][0] - profile[0][0];
+  const score = ascent / 10;
+  const category = score >= 70 ? "HC" : score >= 45 ? "1級" : score >= 28 ? "2級" :
+    score >= 15 ? "3級" : score >= 7 ? "4級" : "カテゴリ外";
+  return { distance, ascent, descent, steepest, steepestAt,
+    bandShares: bands.map((b) => distance > 0 ? b / distance : 0), category };
+}
+
+function drawEkidenProfile(profile) {
+  const ctx = ekidenProfileCanvas.getContext("2d");
+  const width = ekidenProfileCanvas.width, height = ekidenProfileCanvas.height;
+  ctx.clearRect(0, 0, width, height);
+  const maxDist = profile[profile.length - 1][0];
+  const elevations = profile.map((p) => p[1]);
+  const minEle = Math.min(...elevations), maxEle = Math.max(...elevations);
+  const span = Math.max(10, maxEle - minEle);
+  ctx.beginPath();
+  profile.forEach(([dist, elev], i) => {
+    const x = 40 + (width - 50) * dist / maxDist;
+    const y = height - 25 - (height - 45) * (elev - minEle) / span;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = "#d62728";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = "#333";
+  ctx.font = "12px sans-serif";
+  ctx.fillText("標高 約" + Math.round(maxEle) + " m", 42, 14);
+  ctx.fillText("約" + Math.round(minEle) + " m", 42, height - 8);
+  ctx.fillText((maxDist / 1000).toFixed(1) + " km", width - 60, height - 8);
+  ekidenProfileCanvas.style.display = "block";
+}
+
+ekidenSectionSelect.addEventListener("change", async () => {
+  if (!ekidenSectionSelect.value) return;
+  try {
+    const data = await loadEkiden();
+    const race = data.races.find((r) => r.id === ekidenRaceSelect.value);
+    const section = race.sections.find((s) => s.name === ekidenSectionSelect.value);
+    const analysis = ekidenAnalyze(section.profile);
+    const mapEl = document.getElementById("map");
+    mapEl.style.display = "block";
+    document.getElementById("legend").style.display = "block";
+    if (!map) {
+      map = L.map("map");
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "© OpenStreetMap contributors", maxZoom: 19,
+      }).addTo(map);
+    }
+    if (routeLayer) routeLayer.remove();
+    routeLayer = L.layerGroup();
+    L.polyline(section.line, { color: "#d62728", weight: 5 }).addTo(routeLayer);
+    routeLayer.addTo(map);
+    map.fitBounds(L.latLngBounds(section.line));
+    setTimeout(() => map.invalidateSize(), 0);
+    drawEkidenProfile(section.profile);
+    ekidenResult.textContent =
+      race.name + " " + section.name + " " + section.start + "→" + section.goal +
+      ": 公式" + section.official_km + " km（概略線" +
+      (analysis.distance / 1000).toFixed(1) + " km）· 累積登り約" +
+      Math.round(analysis.ascent) + " m / 下り約" + Math.round(analysis.descent) +
+      " m · 一番キツい坂 " + (analysis.steepestAt / 1000).toFixed(1) +
+      " km地点付近 約300 m平均" + analysis.steepest.toFixed(1) + " % · 勾配分布 " +
+      "平坦" + Math.round(analysis.bandShares[0] * 100) + "% / ゆるい坂" +
+      Math.round(analysis.bandShares[1] * 100) + "% / 急な坂" +
+      Math.round(analysis.bandShares[2] * 100) + "% · 格付け " +
+      analysis.category + "（目安）";
+  } catch (error) {
+    ekidenResult.textContent = String(error.message || error);
+  }
+});
+
+function ekidenPaceFactor(gradient) {
+  const i = Math.max(-0.20, Math.min(0.20, gradient));
+  const cost = 155.4 * i ** 5 - 30.4 * i ** 4 - 43.3 * i ** 3 +
+    46.3 * i ** 2 + 19.5 * i + 3.6;
+  return Math.max(0.85, Math.min(3.0, cost / 3.6));
+}
+function ekidenFormatTime(seconds) {
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), s = total % 60;
+  return (h > 0 ? h + "時間" : "") + String(m).padStart(2, "0") + "分" +
+    String(s).padStart(2, "0") + "秒";
+}
+document.getElementById("ekiden-simulate").addEventListener("click", async () => {
+  const simResult = document.getElementById("ekiden-sim-result");
+  try {
+    const text = document.getElementById("ekiden-pace").value.trim();
+    const parts = text.split(":");
+    const pace = parts.length === 2 ?
+      parseInt(parts[0], 10) * 60 + parseFloat(parts[1]) : parseFloat(text) * 60;
+    if (!pace || pace <= 0) throw new Error("平地ペースを 4:30 の形で入れてください。");
+    const data = await loadEkiden();
+    const race = data.races.find((r) => r.id === "hakone");
+    const section = race.sections.find((s) => s.name === "5区");
+    const profile = section.profile;
+    let total = 0;
+    const splits = [];
+    let splitTime = 0, splitDistance = 0;
+    for (let i = 1; i < profile.length; i++) {
+      const run = profile[i][0] - profile[i - 1][0];
+      if (run <= 0) continue;
+      const gradient = (profile[i][1] - profile[i - 1][1]) / run;
+      const segmentTime = pace * ekidenPaceFactor(gradient) * run / 1000;
+      total += segmentTime;
+      let remaining = run;
+      while (remaining > 0) {
+        const take = Math.min(1000 - splitDistance, remaining);
+        splitTime += segmentTime * take / run;
+        splitDistance += take;
+        remaining -= take;
+        if (splitDistance >= 1000) {
+          splits.push(splitTime);
+          splitTime = 0;
+          splitDistance = 0;
+        }
+      }
+    }
+    if (splitDistance > 0) splits.push(splitTime);
+    let slowestKm = 1, slowestPace = 0;
+    splits.forEach((split, index) => {
+      const lengthKm = index === splits.length - 1 && splitDistance > 0 ?
+        splitDistance / 1000 : 1;
+      const p = split / lengthKm;
+      if (p > slowestPace) { slowestPace = p; slowestKm = index + 1; }
+    });
+    simResult.textContent =
+      "試算タイム " + ekidenFormatTime(total) + "（目安）· 一番遅い1km " +
+      slowestKm + " km目（" + ekidenFormatTime(slowestPace) + "/km）· 1kmラップ: " +
+      splits.map((s, i) => (i + 1) + "km " + ekidenFormatTime(s)).join(" / ");
+  } catch (error) {
+    simResult.textContent = String(error.message || error);
   }
 });
 
