@@ -52,6 +52,9 @@ LEVELS: tuple[TileLevel, ...] = (
     TileLevel("dem5a_png", 15, "DEM5A（航空レーザ測量・約5m）"),
     TileLevel("dem_png", 14, "DEM10B（約10m）"),
 )
+# 窪地判定用。1mデータは細かすぎて窪地をうまく抽出できないため
+# 5m相当を優先する（参考: https://qiita.com/koukita/items/956c2b94a66f8209c657 ）。
+DEPRESSION_LEVELS: tuple[TileLevel, ...] = LEVELS[1:]
 
 
 def decode_rgb(red: int, green: int, blue: int) -> float | None:
@@ -153,10 +156,12 @@ class GSIDEMLoader:
         *,
         downloader: Downloader | None = None,
         max_tiles: int = DEFAULT_MAX_TILES,
+        levels: tuple[TileLevel, ...] = LEVELS,
     ) -> None:
         self._cache_dir = cache_dir
         self._download = downloader or _download
         self._max_tiles = max_tiles
+        self._levels = levels
         self.level: TileLevel | None = None
         self.tile_count = 0
         self._tiles: dict[tuple[int, int], np.ndarray] = {}
@@ -168,10 +173,20 @@ class GSIDEMLoader:
             return "未取得"
         return f"{self.level.label}（{self.level.name} z{self.level.zoom}）"
 
-    def prepare(self, coordinates: list[tuple[float, float]]) -> None:
-        """ルート沿いのタイルを取得し、使うデータ種別を決める。"""
+    def prepare(
+        self,
+        coordinates: list[tuple[float, float]],
+        *,
+        require_finite: bool = True,
+    ) -> None:
+        """ルート沿いのタイルを取得し、使うデータ種別を決める。
+
+        require_finite=False では、座標上に標高の欠損があっても
+        そのデータ種別を採用する（窪地判定では欠損セルを水の出口と
+        して扱えるため）。
+        """
         reasons: list[str] = []
-        for level in LEVELS:
+        for level in self._levels:
             tiles = tiles_along_route(coordinates, level.zoom)
             if len(tiles) > self._max_tiles:
                 reasons.append(
@@ -193,7 +208,7 @@ class GSIDEMLoader:
             self.level = level
             self._tiles = loaded
             self.tile_count = len(loaded)
-            if all(
+            if not require_finite or all(
                 math.isfinite(self.get_elevation(lat, lon)) for lat, lon in coordinates
             ):
                 return

@@ -315,10 +315,10 @@ def test_cli_route_check(monkeypatch, capsys, tmp_path):
         source_label = "DEM1A（約1m）"
         tile_count = 3
 
-        def __init__(self, cache):
+        def __init__(self, cache, **kwargs):
             pass
 
-        def prepare(self, coordinates):
+        def prepare(self, coordinates, **kwargs):
             pass
 
         def get_elevation(self, lat, lon):
@@ -332,6 +332,7 @@ def test_cli_route_check(monkeypatch, capsys, tmp_path):
         to_place="金山駅",
         mode="evac",
         avoid_bridges=False,
+        avoid_depressions=False,
         dem_cache=tmp_path,
     )
     run_route_check(args)
@@ -413,10 +414,10 @@ def test_cli_route_check_avoid_bridges_and_unknown(monkeypatch, capsys, tmp_path
         source_label = "DEM1A（約1m）"
         tile_count = 3
 
-        def __init__(self, cache):
+        def __init__(self, cache, **kwargs):
             pass
 
-        def prepare(self, coordinates):
+        def prepare(self, coordinates, **kwargs):
             pass
 
         def get_elevation(self, lat, lon):
@@ -430,6 +431,7 @@ def test_cli_route_check_avoid_bridges_and_unknown(monkeypatch, capsys, tmp_path
         to_place="金山駅",
         mode="wheelchair",
         avoid_bridges=True,
+        avoid_depressions=False,
         dem_cache=tmp_path,
     )
     run_route_check(args)
@@ -440,3 +442,74 @@ def test_cli_route_check_avoid_bridges_and_unknown(monkeypatch, capsys, tmp_path
     assert "階段: 照合できませんでした" in out
     assert "低い区間" in out
     assert "約8.3 %超の区間があります" in out
+
+
+def test_cli_route_check_avoid_depressions(monkeypatch, capsys, tmp_path):
+    """窪地回避の再検索と窪地表示のテスト。"""
+    import argparse
+
+    import wrgd.cli as cli
+    from wrgd.depression import DepressionSpot
+    from wrgd.route_check import RouteAssessment
+
+    candidate = _candidate()
+    spot = DepressionSpot(35.15, 136.895, 2000.0, 2.0, 1.2)
+    assessment = RouteAssessment(
+        candidate=candidate,
+        ascent_m=12.0,
+        descent_m=10.0,
+        steepest_gradient_pct=6.0,
+        steepest_distance_m=1000.0,
+        gentle_share=0.9,
+        steep_share=0.0,
+        low_spots=(spot,),
+        bridges=(),
+        steps_count=0,
+        low_spot_source="depression",
+    )
+    calls = {"routes": 0, "polygons": None}
+
+    class FakeClient:
+        def resolve_place(self, text, near=None):
+            return Place(text, 35.17, 136.88)
+
+        def fetch_routes(self, start, goal, mode, exclude_polygons=None):
+            calls["routes"] += 1
+            calls["polygons"] = exclude_polygons
+            return [candidate]
+
+        def fetch_bridges_and_steps(self, cand):
+            return ([], 0)
+
+    class FakeLoader:
+        source_label = "DEM5A（約5m）"
+        tile_count = 3
+
+        def __init__(self, cache, **kwargs):
+            pass
+
+        def prepare(self, coordinates, **kwargs):
+            pass
+
+        def get_elevation(self, lat, lon):
+            return 5.0
+
+    monkeypatch.setattr(cli, "RouteCheckClient", FakeClient)
+    monkeypatch.setattr(cli, "GSIDEMLoader", FakeLoader)
+    monkeypatch.setattr(cli, "analyze_route", lambda *a, **k: assessment)
+    args = argparse.Namespace(
+        from_place="名古屋駅",
+        to_place="金山駅",
+        mode="evac",
+        avoid_bridges=False,
+        avoid_depressions=True,
+        dem_cache=tmp_path,
+    )
+    run_route_check(args)
+    out = capsys.readouterr().out
+    assert calls["routes"] == 2
+    assert calls["polygons"]
+    assert "窪地を避けるため" in out
+    assert "水がたまりやすいかもしれない窪地" in out
+    assert "窪地の深さの目安" in out
+    assert "排水施設や人工物" in out

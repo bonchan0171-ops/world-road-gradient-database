@@ -1,12 +1,14 @@
 """帰宅/避難ルート確認と車椅子/ベビーカールートの下調べ。
 
-出発地と目的地から歩行ルートの候補を複数取得し、橋・冠水しやすい
-低い区間・急な坂・階段を平時に確認するための補助の道具。
+出発地と目的地から歩行ルートの候補を複数取得し、橋・水が
+たまりやすいかもしれない窪地・急な坂・階段を平時に確認する
+ための補助の道具。
 
 注意: 公式のハザードマップやリアルタイムの通行情報の代わりには
 ならない。冠水・通行止め・橋の状態は保証せず、災害時は自治体等の
-公式情報を優先すること。表示する「低い区間」「急な坂」は標高データ
-からの推定である。
+公式情報を優先すること。表示する「窪地」「急な坂」は標高データ
+からの推定であり、地形のみを考慮しているため排水施設や人工物に
+より実際と異なる場合がある。
 
 ルーティングは FOSSGIS e.V. の公開 Valhalla デモサーバー
 （valhalla1.openstreetmap.de）を使う。利用方針は OSRM / Nominatim の
@@ -20,6 +22,10 @@ X-Client-Id、1秒に1回程度まで、商用サービスの主部にしない�
 - Valhalla 公開デモサーバー: https://valhalla.openstreetmap.de/
 - Nominatim 利用ポリシー:
   https://operations.osmfoundation.org/policies/nominatim/
+- 窪地判定の考え方（標高DEMから水がたまる窪地を推定し、道路に
+  重なる箇所を見る。5mDEMが適するという知見を含む）:
+  https://qiita.com/koukita/items/956c2b94a66f8209c657
+  （手法の考え方のみ参考。文章・画像は転載していない）
 - 歩道の勾配の目安（5%以下、やむを得ない場合8%以下）は道路移動等
   円滑化基準、傾斜路1/12（約8.3%）以下はバリアフリー法施行令の
   傾斜路基準による。いずれも施設整備の基準であり、一般道の坂が
@@ -39,6 +45,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import cast
 
+from wrgd.depression import DepressionGrid, DepressionSpot
+
 VALHALLA_BASE = "https://valhalla1.openstreetmap.de"
 NOMINATIM_BASE = "https://nominatim.openstreetmap.org"
 USER_AGENT = "wrgd (https://github.com/bonchan0171-ops/world-road-gradient-database)"
@@ -47,8 +55,9 @@ CLIENT_ID = "bonchan0171-ops.github.io"
 DISCLAIMER = (
     "注意: これは平時に下調べするための補助の道具です。公式の"
     "ハザードマップやリアルタイムの通行情報の代わりにはならず、"
-    "冠水・通行止め・橋の状態や安全を保証しません。災害時は"
-    "自治体等の公式情報を優先してください。"
+    "冠水・通行止め・橋の状態や安全を保証しません。窪地の表示は"
+    "地形のみからの推定で、排水施設や人工物により実際と異なる"
+    "場合があります。災害時は自治体等の公式情報を優先してください。"
 )
 ATTRIBUTION = (
     "ルート・地名: © OpenStreetMap contributors (ODbL) / "
@@ -62,7 +71,8 @@ STEEP_GRADIENT_PCT = 100.0 / 12.0  # 傾斜路基準1/12（約8.3%）
 # 標高をサンプリングする間隔（m）と、一番急な坂を測る窓（m）。
 SAMPLE_INTERVAL_M = 25.0
 _STEEP_WINDOW_M = 100.0
-# 低い区間の判定: 前後この距離（m）の中で最も低く、周囲より
+# 従来の低い区間（標高プロファイル）の判定。窪地グリッドが
+# 使えない場合のフォールバックとして残す: 前後この距離（m）の中で最も低く、周囲より
 # この高さ（m）以上くぼんでいる地点を候補とする推定。
 _LOW_WINDOW_M = 250.0
 _LOW_DEPTH_M = 1.5
@@ -95,15 +105,8 @@ class BridgeSpot:
     length_m: float
 
 
-@dataclass(frozen=True)
-class LowSpot:
-    """冠水しやすい可能性がある低い区間（標高からの推定）。"""
-
-    lat: float
-    lon: float
-    distance_m: float
-    elevation_m: float
-    depth_m: float  # 周囲とのくぼみの深さの目安
+# 従来の「低い区間」も同じ形で表す（depth_m の意味は判定方法で異なる）。
+LowSpot = DepressionSpot
 
 
 @dataclass(frozen=True)
@@ -118,7 +121,7 @@ class RouteCandidate:
 
 @dataclass(frozen=True)
 class RouteAssessment:
-    """ルート候補の評価結果（橋・低い区間・坂・階段）。"""
+    """ルート候補の評価結果（橋・窪地・坂・階段）。"""
 
     candidate: RouteCandidate
     ascent_m: float
@@ -127,9 +130,11 @@ class RouteAssessment:
     steepest_distance_m: float  # 一番急な坂の開始地点（出発地から）
     gentle_share: float  # 勾配5%以下の距離割合
     steep_share: float  # 勾配約8.3%超の距離割合
-    low_spots: tuple[LowSpot, ...]
+    low_spots: tuple[DepressionSpot, ...]
     bridges: tuple[BridgeSpot, ...] | None  # Noneは照合できなかった
     steps_count: int | None  # 階段区間の数。Noneは照合できなかった
+    # "depression"=面グリッドの窪地判定、"profile"=従来の低い区間。
+    low_spot_source: str = "profile"
     sampled_points: tuple[tuple[float, float], ...] = field(default=())
     sampled_elevations: tuple[float, ...] = field(default=())
 
@@ -354,13 +359,14 @@ def find_low_spots(
     points: list[tuple[float, float]],
     cumulative: list[float],
     elevations: list[float],
-) -> list[LowSpot]:
+) -> list[DepressionSpot]:
     """前後250mの中で最も低く、周囲よりくぼんだ地点を推定する。
 
+    従来の線上の判定。窪地グリッドが使えない場合のフォールバック。
     冠水そのものの判定ではなく、「周りより低い場所」の目安。
     近い候補（200m以内）は最も低いものだけ残す。
     """
-    candidates: list[LowSpot] = []
+    candidates: list[DepressionSpot] = []
     for i, elevation in enumerate(elevations):
         left = [
             elevations[j]
@@ -380,7 +386,7 @@ def find_low_spots(
         if depth < _LOW_DEPTH_M:
             continue
         candidates.append(
-            LowSpot(
+            DepressionSpot(
                 lat=points[i][0],
                 lon=points[i][1],
                 distance_m=cumulative[i],
@@ -388,7 +394,7 @@ def find_low_spots(
                 depth_m=depth,
             )
         )
-    merged: list[LowSpot] = []
+    merged: list[DepressionSpot] = []
     for spot in candidates:
         if merged and spot.distance_m - merged[-1].distance_m <= _LOW_MERGE_M:
             if spot.elevation_m < merged[-1].elevation_m:
@@ -404,8 +410,14 @@ def analyze_route(
     elevations: list[float],
     bridges: list[BridgeSpot] | None,
     steps_count: int | None,
+    depression_grid: DepressionGrid | None = None,
 ) -> RouteAssessment:
-    """サンプリング済み標高から坂・低い区間などを評価する。"""
+    """サンプリング済み標高から坂・窪地などを評価する。
+
+    depression_grid を渡すと面グリッドの窪地判定を使い、渡さない
+    場合は従来の標高プロファイルによる低い区間判定にフォールバック
+    する。
+    """
     if len(sampled_points) != len(elevations) or len(elevations) < 2:
         raise ValueError("標高データが不足しています。")
     if any(not math.isfinite(e) for e in elevations):
@@ -448,7 +460,12 @@ def analyze_route(
         steepest_distance_m=steepest_at,
         gentle_share=gentle_distance / total if total > 0 else 0.0,
         steep_share=steep_distance / total if total > 0 else 0.0,
-        low_spots=tuple(find_low_spots(sampled_points, cumulative, smoothed)),
+        low_spots=tuple(
+            depression_grid.spots_for_route(sampled_points, cumulative)
+            if depression_grid is not None
+            else find_low_spots(sampled_points, cumulative, smoothed)
+        ),
+        low_spot_source="depression" if depression_grid is not None else "profile",
         bridges=tuple(bridges) if bridges is not None else None,
         steps_count=steps_count,
         sampled_points=tuple(sampled_points),
@@ -461,7 +478,7 @@ def rank_assessments(
 ) -> list[RouteAssessment]:
     """モードに応じて候補を並べ替える（おすすめ順）。
 
-    evac: 橋の少なさ → 低い区間の少なさ → 所要時間。
+    evac: 橋の少なさ → 窪地（低い区間）の少なさ → 所要時間。
     wheelchair: 急な区間の少なさ → 階段の少なさ → 一番急な坂 → 時間。
     橋・階段が照合できなかった候補は不明として後ろに置く。
     """
@@ -485,23 +502,39 @@ def rank_assessments(
     )
 
 
-def bridge_exclude_polygons(bridges: list[BridgeSpot]) -> list[list[list[float]]]:
-    """橋の地点を避けるための小さな除外ポリゴン（約50m四方）を作る。"""
+def spot_exclude_polygons(
+    spots: list[BridgeSpot] | list[DepressionSpot], *, half_m: float = 25.0
+) -> list[list[list[float]]]:
+    """地点を避けるための小さな除外ポリゴン（1辺は half_m の2倍）を作る。"""
     polygons: list[list[list[float]]] = []
-    half_m = 25.0
-    for bridge in bridges:
+    for spot in spots:
         d_lat = half_m / 111320.0
-        d_lon = half_m / (111320.0 * max(0.1, math.cos(math.radians(bridge.lat))))
+        d_lon = half_m / (111320.0 * max(0.1, math.cos(math.radians(spot.lat))))
         polygons.append(
             [
-                [bridge.lon - d_lon, bridge.lat - d_lat],
-                [bridge.lon + d_lon, bridge.lat - d_lat],
-                [bridge.lon + d_lon, bridge.lat + d_lat],
-                [bridge.lon - d_lon, bridge.lat + d_lat],
-                [bridge.lon - d_lon, bridge.lat - d_lat],
+                [spot.lon - d_lon, spot.lat - d_lat],
+                [spot.lon + d_lon, spot.lat - d_lat],
+                [spot.lon + d_lon, spot.lat + d_lat],
+                [spot.lon - d_lon, spot.lat + d_lat],
+                [spot.lon - d_lon, spot.lat - d_lat],
             ]
         )
     return polygons
+
+
+def bridge_exclude_polygons(bridges: list[BridgeSpot]) -> list[list[list[float]]]:
+    """橋の地点を避けるための小さな除外ポリゴン（約50m四方）を作る。"""
+    return spot_exclude_polygons(bridges, half_m=25.0)
+
+
+def depression_exclude_polygons(
+    spots: list[DepressionSpot],
+) -> list[list[list[float]]]:
+    """窪地の地点を避けるための除外ポリゴン（約100m四方）を作る。
+
+    窪地は面で広がるため、橋より大きめに除外する。
+    """
+    return spot_exclude_polygons(spots, half_m=50.0)
 
 
 def _default_post(url: str, payload: dict) -> dict:

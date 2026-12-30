@@ -281,18 +281,30 @@ or stroller （車椅子/ベビーカールート）: enter a start and a goal
 fetches up to three walking-route candidates and reports, for each,
 the distance, a walking-time estimate, cumulative ascent/descent,
 the steepest slope (average over about 100 m), bridges and steps
-(from OpenStreetMap data), and low-lying sections that might flood
-first. Evacuation mode ranks routes with fewer bridges and fewer low
-sections first, and `--avoid-bridges` re-searches with the first
+(from OpenStreetMap data), and depressions where water might collect
+（窪地）. The depression check samples elevations on a grid around the
+route (about 10 m spacing, preferring the roughly 5 m DEM5A tiles —
+1 m data is too fine for this) and applies a priority-flood fill:
+cells that would hold water when depressions are filled are flagged
+where the route crosses them, with an estimated depth. This follows
+the idea of estimating road depressions from a DEM with QGIS/GRASS
+r.fill.dir (reference:
+https://qiita.com/koukita/items/956c2b94a66f8209c657 — the method
+only; no text or images are reproduced). It considers terrain only,
+so drainage facilities and artificial structures can make the real
+situation differ. Evacuation mode ranks routes with fewer bridges and
+fewer depressions first, `--avoid-bridges` re-searches with the first
 route's bridges excluded — handy for asking "what if that bridge is
-impassable?". Wheelchair mode asks the routing engine for a
+impassable?" — and `--avoid-depressions` re-searches with the
+recommended route's depressions excluded. If the grid cannot be
+built, it falls back to the previous profile-based low-section check. Wheelchair mode asks the routing engine for a
 wheelchair-type, hill-avoiding route and ranks by how little of the
 route is steep, using the sidewalk/ramp design guides (5 % or less /
 over about 8.3 % = 1/12) as a rough scale — not a judgment that a
 route is passable. **This is a fair-weather planning aid, not a
 substitute for official hazard maps or live closure information, and
 it does not guarantee that a route is safe or passable; in a disaster,
-follow official local information first.** Low sections and steep
+follow official local information first.** Depressions and steep
 slopes are estimates from elevation data. Routing uses the public
 Valhalla demo server run by FOSSGIS e.V.
 (https://valhalla.openstreetmap.de/, fair use: identifying
@@ -305,6 +317,7 @@ max 1 request/second, attribution shown). Routes and place names:
 ```bash
 wrgd route --from 名古屋駅 --to 金山駅 名古屋市
 wrgd route --from 名古屋駅 --to 金山駅 名古屋市 --avoid-bridges
+wrgd route --from 名古屋駅 --to 金山駅 名古屋市 --avoid-depressions
 wrgd route --from 名古屋駅 --to 金山駅 名古屋市 --mode wheelchair
 ```
 
