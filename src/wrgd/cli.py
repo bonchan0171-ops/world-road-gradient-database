@@ -69,6 +69,17 @@ from wrgd.route_check import (
     rank_assessments,
     resample_points,
 )
+from wrgd.timeline import (
+    PRIVACY_NOTE as TIMELINE_PRIVACY_NOTE,
+)
+from wrgd.timeline import (
+    cumulative_ascent,
+    filter_period,
+    load_timeline,
+    parse_time,
+    summarize,
+    thin_segments,
+)
 from wrgd.visualization.leaflet import export_leaflet_map
 from wrgd.visualization.share_card import write_share_card
 
@@ -446,6 +457,75 @@ def run_route_check(args: argparse.Namespace) -> None:
         print(f"出典  : {GSI_ATTRIBUTION}")
         print(ROUTE_ATTRIBUTION)
     except (ValueError, RuntimeError) as error:
+        print(f"Error: {error}")
+
+
+def run_timeline(args: argparse.Namespace) -> None:
+    """Googleマップ タイムライン履歴を取り込んで集計する。"""
+    path = Path(args.file)
+    if not path.exists():
+        print(f"Error: timeline file not found: {path}")
+        return
+    try:
+        data = load_timeline(path)
+        start = parse_time(args.date_from) if args.date_from else None
+        end = parse_time(args.date_to) if args.date_to else None
+        if args.date_from and start is None:
+            print("Error: --from は YYYY-MM-DD 形式で指定してください。")
+            return
+        if args.date_to and end is None:
+            print("Error: --to は YYYY-MM-DD 形式で指定してください。")
+            return
+        if end is not None:
+            end = end.replace(hour=23, minute=59, second=59)
+        data = filter_period(data, start, end)
+        if not data.segments:
+            print("指定期間に移動経路がありませんでした。")
+            return
+        summary = summarize(data)
+        print("Googleマップ タイムライン履歴")
+        print(f"形式        : {summary.format_name}")
+        if summary.start and summary.end:
+            print(f"期間        : {summary.start.date()} 〜 {summary.end.date()}")
+        print(f"移動日数    : {summary.active_days} 日")
+        print(f"経路のまとまり: {summary.segment_count} 件")
+        print(f"滞在の記録  : {summary.visit_count} 件（場所は表示しません）")
+        print(f"総距離      : {summary.distance_m / 1000:.1f} km")
+        print(f"経路点      : {summary.point_count} 点")
+        if args.dem:
+            segments = thin_segments(data.segments, max_points=5000)
+            coordinates = [
+                (point.latitude, point.longitude)
+                for segment in segments
+                for point in segment
+            ]
+            if args.dem == "gsi":
+                print(
+                    "注意: 標高タイル取得のため、経路の座標範囲が"
+                    "国土地理院のサーバーへ送られます。"
+                )
+                gsi_loader = GSIDEMLoader(args.dem_cache)
+                gsi_loader.prepare(coordinates)
+                dem_loader: DEMLoader | GSIDEMLoader = gsi_loader
+                print(f"標高データ  : {gsi_loader.source_label}")
+                print(f"出典        : {GSI_ATTRIBUTION}")
+            else:
+                file_loader = DEMLoader(Path(args.dem))
+                file_loader.load()
+                dem_loader = file_loader
+            ascent = descent = 0.0
+            for segment in segments:
+                elevations = [
+                    dem_loader.get_elevation(point.latitude, point.longitude)
+                    for point in segment
+                ]
+                seg_ascent, seg_descent = cumulative_ascent(elevations)
+                ascent += seg_ascent
+                descent += seg_descent
+            print(f"累積登り    : {ascent:.0f} m（推定）")
+            print(f"累積下り    : {descent:.0f} m（推定）")
+        print(f"プライバシー: {TIMELINE_PRIVACY_NOTE}")
+    except (ValueError, RuntimeError, rasterio.errors.RasterioIOError) as error:
         print(f"Error: {error}")
 
 
@@ -876,6 +956,30 @@ def main() -> None:
         help="Cache directory for GSI tiles (default: ~/.cache/wrgd/dem)",
     )
 
+    timeline_parser = subparsers.add_parser(
+        "timeline",
+        help="Googleマップ タイムライン履歴を取り込んで集計する",
+    )
+    timeline_parser.add_argument(
+        "file",
+        help="Timeline.json / location-history.json / Records.json 等",
+    )
+    timeline_parser.add_argument("--from", dest="date_from", help="開始日 YYYY-MM-DD")
+    timeline_parser.add_argument("--to", dest="date_to", help="終了日 YYYY-MM-DD")
+    timeline_parser.add_argument(
+        "--dem",
+        help=(
+            "坂解析用のDEM（'gsi' または .tif）。指定した時だけ標高を"
+            "取得します。'gsi' では座標範囲が国土地理院へ送られます"
+        ),
+    )
+    timeline_parser.add_argument(
+        "--dem-cache",
+        type=Path,
+        default=Path.home() / ".cache" / "wrgd" / "dem",
+        help="Cache directory for GSI tiles (default: ~/.cache/wrgd/dem)",
+    )
+
     demo_parser = subparsers.add_parser(
         "demo",
         help="Run a zero-setup demo with synthetic data (no input files needed)",
@@ -923,6 +1027,10 @@ def main() -> None:
 
     if args.command == "route":
         run_route_check(args)
+        return
+
+    if args.command == "timeline":
+        run_timeline(args)
         return
 
     if args.topology_json and not args.network:

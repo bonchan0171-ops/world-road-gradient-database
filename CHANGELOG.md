@@ -7,6 +7,32 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.15.0 - 2026-12-30
+
+### Added
+
+- Google Maps Timeline import （Googleマップ タイムライン履歴の取り込み）:
+  `wrgd timeline Timeline.json` reads an exported Timeline file and
+  reports the period, active days, total distance, route segments and
+  stay count — without printing place names or coordinates. Supported
+  formats: the Android on-device export (`Timeline.json`,
+  `semanticSegments` / `rawSignals`), the iOS on-device export
+  (`location-history.json`, `geo:` coordinates), and legacy Google
+  Takeout files (`Records.json` with `latitudeE7`/`longitudeE7`, and
+  Semantic Location History monthly files with `timelineObjects`).
+  Timeline moved to on-device storage in 2024, so current exports come
+  from the phone; Google publishes no official schema, so parsing is
+  permissive and skips unreadable entries. `--from` / `--to` filter by
+  period, and `--dem gsi` (or a GeoTIFF) adds cumulative ascent/descent
+  estimates. The browser viewer gains a Timeline section that draws
+  past routes as a heatmap-style overlay (frequently travelled roads
+  show darker), with period filtering and a place-hidden record card
+  (totals only: no place names, coordinates, or map). Privacy: files
+  are processed locally only — in the browser nothing is uploaded and
+  no elevation lookup is made; the CLI sends coordinates to the GSI
+  tile server only when `--dem gsi` is explicitly given, and says so.
+  In Python: `wrgd.timeline`.
+
 ## v1.14.0 - 2026-12-29
 
 ### Added

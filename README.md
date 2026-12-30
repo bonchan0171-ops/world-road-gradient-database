@@ -103,6 +103,9 @@ WRGD currently supports:
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30),
   or `--dem gsi` for Japan (GSI elevation tiles, about 1 m)
 - Browser GPX gradient viewer (no install, drag & drop)
+- Google Maps Timeline import (`wrgd timeline`): past routes as a
+  heatmap-style overlay, period filtering, totals without place
+  names or coordinates; processed locally only
 - DEM (GeoTIFF) loading
 - Elevation lookup from latitude and longitude
 - Haversine distance calculation
@@ -299,6 +302,30 @@ max 1 request/second, attribution shown). Routes and place names:
 wrgd route --from 名古屋駅 --to 金山駅 名古屋市
 wrgd route --from 名古屋駅 --to 金山駅 名古屋市 --avoid-bridges
 wrgd route --from 名古屋駅 --to 金山駅 名古屋市 --mode wheelchair
+```
+
+
+You can also look back at where you have been: export your Google Maps
+Timeline from your phone (Android: Settings → Location → Location
+services → Timeline → Export Timeline data, giving `Timeline.json`;
+iPhone: Google Maps → profile → Settings → Location & Privacy →
+Export Timeline data, giving `location-history.json`) and open it in
+the browser viewer, or run the CLI. Past routes are drawn as a
+heatmap-style overlay — roads you travel often show darker — with
+period filtering, active days, and total distance. Legacy Google
+Takeout files (`Records.json`, Semantic Location History) are also
+read. **Privacy: the file is processed locally only.** In the browser
+nothing is uploaded and no elevation lookup is made (map tiles for
+the displayed area are requested from OpenStreetMap); place names are
+not read, and the downloadable record card contains totals only — no
+place names, coordinates, or map. The CLI prints no coordinates, and
+sends coordinates to the GSI tile server only when you explicitly add
+`--dem gsi` for cumulative ascent/descent estimates.
+
+```bash
+wrgd timeline Timeline.json
+wrgd timeline Timeline.json --from 2026-01-01 --to 2026-06-30
+wrgd timeline Timeline.json --dem gsi   # adds ascent/descent estimates
 ```
 
 Want to show off the ride? Make a share card: one picture whose hero is
