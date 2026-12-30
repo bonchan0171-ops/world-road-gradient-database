@@ -23,6 +23,7 @@ from wrgd.app import (
     to_builder_coordinates,
 )
 from wrgd.demo import run_demo
+from wrgd.depression import build_depression_grid, plan_grid
 from wrgd.ekiden import (
     ATTRIBUTION as EKIDEN_ATTRIBUTION,
 )
@@ -62,7 +63,7 @@ from wrgd.io.dem_loader import DEMLoader
 from wrgd.io.geojson_writer import GeoJSONWriter
 from wrgd.io.gpkg_writer import GeoPackageWriter
 from wrgd.io.gsi_dem import ATTRIBUTION as GSI_ATTRIBUTION
-from wrgd.io.gsi_dem import GSIDEMLoader
+from wrgd.io.gsi_dem import DEPRESSION_LEVELS, GSIDEMLoader
 from wrgd.io.json_writer import write_json
 from wrgd.network import (
     OSMReader,
@@ -83,6 +84,7 @@ from wrgd.route_check import (
     RouteCheckClient,
     analyze_route,
     bridge_exclude_polygons,
+    depression_exclude_polygons,
     haversine_m,
     rank_assessments,
     resample_points,
@@ -404,15 +406,28 @@ def _print_route_assessment(index: int, assessment: RouteAssessment, mode: str) 
         print("  階段: 照合できませんでした（不明）")
     else:
         print(f"  階段: {assessment.steps_count} 区間（OSM登録分）")
-    print(
-        f"  低い区間（冠水しやすい可能性の目安・推定）: "
-        f"{len(assessment.low_spots)} か所"
-    )
-    for spot in assessment.low_spots:
+    if assessment.low_spot_source == "depression":
         print(
-            f"    - {spot.distance_m / 1000:.2f} km地点 "
-            f"標高約{spot.elevation_m:.1f} m（周囲より約{spot.depth_m:.1f} m低い）"
+            "  水がたまりやすいかもしれない窪地（地形からの推定）: "
+            f"{len(assessment.low_spots)} か所"
         )
+        for spot in assessment.low_spots:
+            print(
+                f"    - {spot.distance_m / 1000:.2f} km地点 "
+                f"標高約{spot.elevation_m:.1f} m"
+                f"（窪地の深さの目安 約{spot.depth_m:.1f} m）"
+            )
+    else:
+        print(
+            "  低い区間（冠水しやすい可能性の目安・推定）: "
+            f"{len(assessment.low_spots)} か所"
+        )
+        for spot in assessment.low_spots:
+            print(
+                f"    - {spot.distance_m / 1000:.2f} km地点 "
+                f"標高約{spot.elevation_m:.1f} m"
+                f"（周囲より約{spot.depth_m:.1f} m低い）"
+            )
     if mode == "wheelchair" and assessment.steep_share > 0:
         print("  ※ 約8.3 %超の区間があります。現地の状況を確認してください。")
 
@@ -421,6 +436,7 @@ def run_route_check(args: argparse.Namespace) -> None:
     """帰宅/避難ルート確認・車椅子/ベビーカールートの下調べを表示する。"""
     print(ROUTE_DISCLAIMER)
     client = RouteCheckClient()
+    avoid_depressions = getattr(args, "avoid_depressions", False)
     try:
         start = client.resolve_place(args.from_place)
         goal = client.resolve_place(args.to_place, near=start)
@@ -435,10 +451,51 @@ def run_route_check(args: argparse.Namespace) -> None:
         title = (
             "車椅子/ベビーカールート（緩やかな順）"
             if args.mode == "wheelchair"
-            else "帰宅/避難ルート確認（橋・低い区間が少ない順）"
+            else "帰宅/避難ルート確認（橋・窪地が少ない順）"
         )
         print(f"{title}: {args.from_place} → {args.to_place}")
+        print("Downloading GSI elevation tiles (cached)...")
+        loader = GSIDEMLoader(args.dem_cache)
+        depression_loader = GSIDEMLoader(
+            args.dem_cache, levels=DEPRESSION_LEVELS, max_tiles=1024
+        )
+
+        def assess(candidates):
+            """候補を評価する。窪地グリッドが作れなければ従来判定を使う。"""
+            sampled = [resample_points(list(c.points)) for c in candidates]
+            all_points = [point for points in sampled for point in points]
+            loader.prepare(all_points)
+            grid = None
+            try:
+                planned = plan_grid(all_points)
+                depression_loader.prepare(
+                    planned.boundary_points() + all_points,
+                    require_finite=False,
+                )
+                grid = build_depression_grid(
+                    all_points, depression_loader.get_elevation
+                )
+            except (ValueError, RuntimeError):
+                grid = None
+            assessments = []
+            for candidate, points in zip(candidates, sampled):
+                elevations = [loader.get_elevation(lat, lon) for lat, lon in points]
+                matched = client.fetch_bridges_and_steps(candidate)
+                bridges, steps = matched if matched else (None, None)
+                assessments.append(
+                    analyze_route(
+                        candidate,
+                        points,
+                        elevations,
+                        bridges,
+                        steps,
+                        depression_grid=grid,
+                    )
+                )
+            return assessments, grid
+
         candidates = client.fetch_routes(start, goal, args.mode)
+        exclude_polygons: list = []
         if args.avoid_bridges:
             first = client.fetch_bridges_and_steps(candidates[0])
             bridges = first[0] if first else []
@@ -447,31 +504,39 @@ def run_route_check(args: argparse.Namespace) -> None:
                     f"橋を避けるため、最初の候補の橋{len(bridges)}か所を"
                     "除外して再検索します。"
                 )
-                candidates = client.fetch_routes(
-                    start,
-                    goal,
-                    args.mode,
-                    exclude_polygons=bridge_exclude_polygons(bridges),
-                )
+                exclude_polygons += bridge_exclude_polygons(bridges)
             else:
                 print("最初の候補に橋が見つからないため、そのまま表示します。")
-        sampled = [resample_points(list(c.points)) for c in candidates]
-        print("Downloading GSI elevation tiles (cached)...")
-        loader = GSIDEMLoader(args.dem_cache)
-        loader.prepare([point for points in sampled for point in points])
-        assessments = []
-        for candidate, points in zip(candidates, sampled):
-            elevations = [loader.get_elevation(lat, lon) for lat, lon in points]
-            matched = client.fetch_bridges_and_steps(candidate)
-            bridges, steps = matched if matched else (None, None)
-            assessments.append(
-                analyze_route(candidate, points, elevations, bridges, steps)
+        if avoid_depressions:
+            initial, _grid = assess(candidates)
+            best = rank_assessments(initial, args.mode)[0]
+            if best.low_spots:
+                label = "窪地" if best.low_spot_source == "depression" else "低い区間"
+                print(
+                    f"{label}を避けるため、おすすめ候補の{label}"
+                    f"{len(best.low_spots)}か所を除外して再検索します。"
+                )
+                exclude_polygons += depression_exclude_polygons(list(best.low_spots))
+            else:
+                print("おすすめ候補に窪地が見つからないため、そのまま表示します。")
+        if exclude_polygons:
+            candidates = client.fetch_routes(
+                start, goal, args.mode, exclude_polygons=exclude_polygons
             )
+        assessments, grid = assess(candidates)
         for index, assessment in enumerate(
             rank_assessments(assessments, args.mode), start=1
         ):
             _print_route_assessment(index, assessment, args.mode)
         print(f"標高データ: {loader.source_label}（{loader.tile_count}タイル）")
+        if grid is not None:
+            print(
+                f"窪地判定: {depression_loader.source_label}を"
+                f"約{grid.spacing_m:.0f} m間隔のグリッドで取得し、"
+                "水がたまる窪地を推定（地形のみ）"
+            )
+        else:
+            print("窪地判定: グリッドを取得できないため従来の低い区間判定を使用")
         print(f"出典  : {GSI_ATTRIBUTION}")
         print(ROUTE_ATTRIBUTION)
     except (ValueError, RuntimeError) as error:
@@ -1061,6 +1126,11 @@ def main() -> None:
         "--avoid-bridges",
         action="store_true",
         help="最初の候補の橋を除外して再検索する",
+    )
+    route_parser.add_argument(
+        "--avoid-depressions",
+        action="store_true",
+        help="おすすめ候補の窪地（水がたまりやすい箇所の推定）を除外して再検索する",
     )
     route_parser.add_argument(
         "--dem-cache",

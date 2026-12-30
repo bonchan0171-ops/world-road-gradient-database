@@ -99,12 +99,14 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 <option value="wheelchair">車椅子/ベビーカー</option>
 </select>
 <label><input id="route-avoid-bridges" type="checkbox"/> 橋を避けて再検索</label>
+<label><input id="route-avoid-depressions" type="checkbox"/> 窪地を避けて再検索</label>
 <button id="route-search" type="button">ルートを調べる</button>
 <div id="route-result"></div>
 <small>注意: 公式のハザードマップやリアルタイムの通行情報の代わりには
 ならず、冠水・通行止め・橋の状態や安全を保証しません。災害時は
-自治体等の公式情報を優先してください。「低い区間」「急な坂」は
-標高データからの推定です。坂の区分（5%以下／約8.3%超）は歩道・
+自治体等の公式情報を優先してください。「窪地（水がたまりやすい
+かもしれない箇所）」「急な坂」は標高データからの推定で、地形のみを
+考慮しているため排水施設や人工物により実際と異なる場合があります。坂の区分（5%以下／約8.3%超）は歩道・
 傾斜路の整備基準を目安にしたもので、通れるかどうかの判定では
 ありません。ルート・地名: © OpenStreetMap contributors (ODbL) /
 Valhalla (FOSSGIS) / Nominatim。標高: 国土地理院（標高タイル）。</small>
@@ -262,11 +264,11 @@ async function fetchGsiTile(level, tileX, tileY) {
 }
 
 // 日本国内のルートだけ国土地理院タイルを試し、使えなければ null。
-async function fetchGsiElevations(points) {
+async function fetchGsiElevations(points, levels, allowMissing) {
   const inJapan = points.every((p) =>
     p.lat >= 20 && p.lat <= 46 && p.lon >= 122 && p.lon <= 154);
   if (!inJapan) return null;
-  for (const level of GSI_LEVELS) {
+  for (const level of levels || GSI_LEVELS) {
     const needed = new Map();
     for (const point of points) {
       const t = gsiTilePixel(point.lat, point.lon, level.zoom);
@@ -287,7 +289,8 @@ async function fetchGsiElevations(points) {
       const i = (t.pixelY * 256 + t.pixelX) * 4;
       return decodeGsiRgb(data[i], data[i + 1], data[i + 2]);
     });
-    if (elevations.every((e) => e !== null)) {
+    if (elevations.every((e) => e !== null) ||
+        (allowMissing && elevations.some((e) => e !== null))) {
       return { elevations, label: level.label };
     }
   }
@@ -1675,12 +1678,13 @@ document.getElementById("ekiden-simulate").addEventListener("click", async () =>
 
 // 帰宅/避難ルート確認・車椅子/ベビーカールート:
 // Valhalla（FOSSGIS公開デモ）とNominatim（OSMF公開サーバー）を
-// フェアユースの範囲で使い、橋・階段・低い区間・急な坂を表示する。
+// フェアユースの範囲で使い、橋・階段・窪地・急な坂を表示する。
 // Python版 wrgd.route_check と同じ判定基準。
 const routeFromInput = document.getElementById("route-from");
 const routeToInput = document.getElementById("route-to");
 const routeModeSelect = document.getElementById("route-mode");
 const routeAvoidBridges = document.getElementById("route-avoid-bridges");
+const routeAvoidDepressions = document.getElementById("route-avoid-depressions");
 const routeSearchButton = document.getElementById("route-search");
 const routeResult = document.getElementById("route-result");
 let lastRouteRequestAt = 0;
@@ -1878,7 +1882,7 @@ function resampleRoutePoints(points, intervalM) {
   return sampled;
 }
 
-function analyzeRouteCandidate(candidate, sampled, elevations, matched) {
+function analyzeRouteCandidate(candidate, sampled, elevations, matched, depressionGrid) {
   const cumulative = [0];
   for (let i = 1; i < sampled.length; i++) {
     cumulative.push(cumulative[i - 1] + haversine(sampled[i - 1], sampled[i]));
@@ -1933,8 +1937,29 @@ function analyzeRouteCandidate(candidate, sampled, elevations, matched) {
       lowSpots.push(spot);
     }
   }
+  let lowSpotSource = "profile";
+  if (depressionGrid) {
+    lowSpotSource = "depression";
+    lowSpots.length = 0;
+    let lastDistance = null;
+    sampled.forEach((point, i) => {
+      const cell = depressionDepthAt(depressionGrid, point.lat, point.lon);
+      if (cell.depth < 0.3 || cell.elevation === null) return;
+      const spot = { lat: point.lat, lon: point.lon,
+        distanceM: cumulative[i], elevationM: cell.elevation,
+        depthM: cell.depth };
+      const last = lowSpots[lowSpots.length - 1];
+      if (last && lastDistance !== null &&
+          spot.distanceM - lastDistance <= 200) {
+        if (spot.depthM > last.depthM) lowSpots[lowSpots.length - 1] = spot;
+      } else {
+        lowSpots.push(spot);
+      }
+      lastDistance = spot.distanceM;
+    });
+  }
   return {
-    candidate, sampled, elevations, ascent, descent,
+    candidate, sampled, elevations, ascent, descent, lowSpotSource,
     steepest, steepestAt,
     gentleShare: total > 0 ? gentle / total : 0,
     steepShare: total > 0 ? steep / total : 0,
@@ -1942,6 +1967,126 @@ function analyzeRouteCandidate(candidate, sampled, elevations, matched) {
     bridges: matched ? matched.bridges : null,
     steps: matched ? matched.steps : null,
   };
+}
+
+
+// 窪地判定: ルート周辺の標高を面グリッドで取得し、優先度付き
+// 洪水法（窪地を埋めた標高との差）で水がたまる箇所を推定する。
+// Python版 wrgd.depression と同じ考え方。5m相当を優先する。
+// 参考: https://qiita.com/koukita/items/956c2b94a66f8209c657
+async function buildDepressionGrid(points) {
+  const lats = points.map((p) => p.lat), lons = points.map((p) => p.lon);
+  const minLat0 = Math.min(...lats), maxLat0 = Math.max(...lats);
+  const minLon0 = Math.min(...lons), maxLon0 = Math.max(...lons);
+  const centerLat = (minLat0 + maxLat0) / 2;
+  const mPerDegLat = 111320;
+  const mPerDegLon = 111320 * Math.max(0.1, Math.cos(centerLat * Math.PI / 180));
+  const marginM = 300;
+  const heightM = (maxLat0 - minLat0) * mPerDegLat + 2 * marginM;
+  const widthM = (maxLon0 - minLon0) * mPerDegLon + 2 * marginM;
+  let spacingM = 10;
+  const cells = (heightM / spacingM + 1) * (widthM / spacingM + 1);
+  if (cells > 120000) spacingM *= Math.sqrt(cells / 120000);
+  const rows = Math.max(3, Math.floor(heightM / spacingM) + 1);
+  const cols = Math.max(3, Math.floor(widthM / spacingM) + 1);
+  const minLat = minLat0 - marginM / mPerDegLat;
+  const minLon = minLon0 - marginM / mPerDegLon;
+  const dLat = (maxLat0 + marginM / mPerDegLat - minLat) / (rows - 1);
+  const dLon = (maxLon0 + marginM / mPerDegLon - minLon) / (cols - 1);
+  const gridPoints = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      gridPoints.push({ lat: minLat + dLat * r, lon: minLon + dLon * c });
+    }
+  }
+  const gsi = await fetchGsiElevations(gridPoints, GSI_LEVELS.slice(1), true);
+  if (!gsi) return null;
+  const raw = gsi.elevations;
+  const elevations = new Array(rows * cols).fill(null);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      let sum = 0, count = 0;
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const nr = r + dr, nc = c + dc;
+          if (nr < 0 || nc < 0 || nr >= rows || nc >= cols) continue;
+          const value = raw[nr * cols + nc];
+          if (value !== null) { sum += value; count++; }
+        }
+      }
+      elevations[r * cols + c] = count ? sum / count : null;
+    }
+  }
+  const filled = new Array(rows * cols).fill(null);
+  const heap = [];
+  const push = (level, index) => {
+    heap.push([level, index]);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (heap[parent][0] <= heap[i][0]) break;
+      [heap[parent], heap[i]] = [heap[i], heap[parent]];
+      i = parent;
+    }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        let smallest = i;
+        const left = 2 * i + 1, right = left + 1;
+        if (left < heap.length && heap[left][0] < heap[smallest][0]) smallest = left;
+        if (right < heap.length && heap[right][0] < heap[smallest][0]) smallest = right;
+        if (smallest === i) break;
+        [heap[smallest], heap[i]] = [heap[i], heap[smallest]];
+        i = smallest;
+      }
+    }
+    return top;
+  };
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const index = r * cols + c;
+      const value = elevations[index];
+      if (r === 0 || c === 0 || r === rows - 1 || c === cols - 1 ||
+          value === null) {
+        filled[index] = value === null ? -Infinity : value;
+        push(filled[index], index);
+      }
+    }
+  }
+  while (heap.length) {
+    const [level, index] = pop();
+    if (level !== filled[index]) continue;
+    const r = Math.floor(index / cols), c = index % cols;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (!dr && !dc) continue;
+        const nr = r + dr, nc = c + dc;
+        if (nr < 0 || nc < 0 || nr >= rows || nc >= cols) continue;
+        const nIndex = nr * cols + nc;
+        if (filled[nIndex] !== null) continue;
+        filled[nIndex] = Math.max(elevations[nIndex], level);
+        push(filled[nIndex], nIndex);
+      }
+    }
+  }
+  const depths = elevations.map((value, index) =>
+    value === null || !Number.isFinite(filled[index]) ? 0 :
+      Math.max(0, filled[index] - value));
+  return { minLat, minLon, dLat, dLon, rows, cols, elevations, depths,
+    spacingM, label: gsi.label };
+}
+
+function depressionDepthAt(grid, lat, lon) {
+  const r = Math.min(grid.rows - 1, Math.max(0,
+    Math.round((lat - grid.minLat) / grid.dLat)));
+  const c = Math.min(grid.cols - 1, Math.max(0,
+    Math.round((lon - grid.minLon) / grid.dLon)));
+  const index = r * grid.cols + c;
+  return { depth: grid.depths[index], elevation: grid.elevations[index] };
 }
 
 routeSearchButton.addEventListener("click", async () => {
@@ -1962,52 +2107,66 @@ routeSearchButton.addEventListener("click", async () => {
         "取り違えている可能性があるため、地名に市名を付けるか" +
         "「緯度,経度」で指定してください。");
     }
+    const assessCandidates = async (candidates) => {
+      const sampledList = candidates.map((candidate) =>
+        resampleRoutePoints(candidate.points, 25));
+      const allPoints = sampledList.flat();
+      const gsi = await fetchGsiElevations(allPoints);
+      if (!gsi) {
+        throw new Error("国土地理院の標高タイルを取得できませんでした。" +
+          "日本国内のルートか確認してください。");
+      }
+      const depressionGrid = await buildDepressionGrid(allPoints)
+        .catch(() => null);
+      let offset = 0;
+      const assessments = [];
+      for (let i = 0; i < candidates.length; i++) {
+        const sampled = sampledList[i];
+        const elevations = gsi.elevations.slice(offset, offset + sampled.length);
+        offset += sampled.length;
+        const matched = await fetchBridgesAndSteps(candidates[i]);
+        assessments.push(analyzeRouteCandidate(
+          candidates[i], sampled, elevations, matched, depressionGrid));
+      }
+      assessments.sort((a, b) => mode === "wheelchair" ?
+        (a.steepShare - b.steepShare) ||
+          ((a.steps === null ? 9999 : a.steps) -
+            (b.steps === null ? 9999 : b.steps)) ||
+          (a.steepest - b.steepest) ||
+          (a.candidate.durationSec - b.candidate.durationSec) :
+        ((a.bridges === null ? 9999 : a.bridges.length) -
+          (b.bridges === null ? 9999 : b.bridges.length)) ||
+          (a.lowSpots.length - b.lowSpots.length) ||
+          (a.candidate.durationSec - b.candidate.durationSec));
+      return { assessments, gsi, depressionGrid };
+    };
+    const excludePolygon = (spot, halfM) => {
+      const dLat = halfM / 111320;
+      const dLon = halfM / (111320 *
+        Math.max(0.1, Math.cos(spot.lat * Math.PI / 180)));
+      return [[spot.lon - dLon, spot.lat - dLat],
+        [spot.lon + dLon, spot.lat - dLat],
+        [spot.lon + dLon, spot.lat + dLat],
+        [spot.lon - dLon, spot.lat + dLat],
+        [spot.lon - dLon, spot.lat - dLat]];
+    };
     let candidates = await fetchValhallaRoutes(start, goal, mode, null);
+    const polygons = [];
     if (routeAvoidBridges.checked) {
       const matched = await fetchBridgesAndSteps(candidates[0]);
       const bridges = matched ? matched.bridges : [];
-      if (bridges.length) {
-        const polygons = bridges.map((bridge) => {
-          const dLat = 25 / 111320;
-          const dLon = 25 / (111320 *
-            Math.max(0.1, Math.cos(bridge.lat * Math.PI / 180)));
-          return [[bridge.lon - dLon, bridge.lat - dLat],
-            [bridge.lon + dLon, bridge.lat - dLat],
-            [bridge.lon + dLon, bridge.lat + dLat],
-            [bridge.lon - dLon, bridge.lat + dLat],
-            [bridge.lon - dLon, bridge.lat - dLat]];
-        });
-        candidates = await fetchValhallaRoutes(start, goal, mode, polygons);
-      }
+      polygons.push(...bridges.map((bridge) => excludePolygon(bridge, 25)));
     }
-    const sampledList = candidates.map((candidate) =>
-      resampleRoutePoints(candidate.points, 25));
-    const allPoints = sampledList.flat();
-    const gsi = await fetchGsiElevations(allPoints);
-    if (!gsi) {
-      throw new Error("国土地理院の標高タイルを取得できませんでした。" +
-        "日本国内のルートか確認してください。");
+    if (routeAvoidDepressions.checked) {
+      const initial = await assessCandidates(candidates);
+      const best = initial.assessments[0];
+      polygons.push(...best.lowSpots.map((spot) => excludePolygon(spot, 50)));
     }
-    let offset = 0;
-    const assessments = [];
-    for (let i = 0; i < candidates.length; i++) {
-      const sampled = sampledList[i];
-      const elevations = gsi.elevations.slice(offset, offset + sampled.length);
-      offset += sampled.length;
-      const matched = await fetchBridgesAndSteps(candidates[i]);
-      assessments.push(
-        analyzeRouteCandidate(candidates[i], sampled, elevations, matched));
+    if (polygons.length) {
+      candidates = await fetchValhallaRoutes(start, goal, mode, polygons);
     }
-    assessments.sort((a, b) => mode === "wheelchair" ?
-      (a.steepShare - b.steepShare) ||
-        ((a.steps === null ? 9999 : a.steps) -
-          (b.steps === null ? 9999 : b.steps)) ||
-        (a.steepest - b.steepest) ||
-        (a.candidate.durationSec - b.candidate.durationSec) :
-      ((a.bridges === null ? 9999 : a.bridges.length) -
-        (b.bridges === null ? 9999 : b.bridges.length)) ||
-        (a.lowSpots.length - b.lowSpots.length) ||
-        (a.candidate.durationSec - b.candidate.durationSec));
+    const { assessments, gsi, depressionGrid } =
+      await assessCandidates(candidates);
     const mapEl = document.getElementById("map");
     mapEl.style.display = "block";
     if (!map) {
@@ -2037,7 +2196,9 @@ routeSearchButton.addEventListener("click", async () => {
       for (const spot of assessment.lowSpots) {
         L.circleMarker([spot.lat, spot.lon],
           { color: "#17becf", radius: 7 })
-          .bindTooltip("低い区間（推定）: 候補" + (index + 1) + "、" +
+          .bindTooltip((assessment.lowSpotSource === "depression" ?
+            "窪地（水がたまりやすいかもしれない箇所・推定）" :
+            "低い区間（推定）") + ": 候補" + (index + 1) + "、" +
             (spot.distanceM / 1000).toFixed(2) + " km地点、標高約" +
             spot.elevationM.toFixed(1) + " m").addTo(routeLayer);
       }
@@ -2061,10 +2222,13 @@ routeSearchButton.addEventListener("click", async () => {
         " % · 坂の割合 5 %以下 " + Math.round(assessment.gentleShare * 100) +
         " % / 約8.3 %超 " + Math.round(assessment.steepShare * 100) +
         " % · " + bridgeText + " · " + stepsText +
-        " · 低い区間（推定） " + assessment.lowSpots.length + " か所" +
+        " · " + (assessment.lowSpotSource === "depression" ?
+          "窪地（水がたまりやすいかもしれない箇所・推定） " :
+          "低い区間（推定） ") + assessment.lowSpots.length + " か所" +
         (assessment.lowSpots.length ? "（" + assessment.lowSpots.map(
           (spot) => (spot.distanceM / 1000).toFixed(2) + " km地点 標高約" +
-            spot.elevationM.toFixed(1) + " m").join("、") + "）" : ""));
+            spot.elevationM.toFixed(1) + " m 深さ目安約" +
+            spot.depthM.toFixed(1) + " m").join("、") + "）" : ""));
     });
     routeLayer.addTo(map);
     map.fitBounds(L.latLngBounds(
@@ -2074,9 +2238,12 @@ routeSearchButton.addEventListener("click", async () => {
     const heading = document.createElement("p");
     heading.textContent = (mode === "wheelchair" ?
       "車椅子/ベビーカールート（緩やかな順）: " :
-      "帰宅/避難ルート確認（橋・低い区間が少ない順）: ") +
+      "帰宅/避難ルート確認（橋・窪地が少ない順）: ") +
       start.name + " → " + goal.name + " · 標高: 国土地理院（標高タイル）" +
-      gsi.label + " · 地図の紫丸=橋、水色丸=低い区間（推定）";
+      gsi.label + (depressionGrid ?
+        " · 窪地判定: " + depressionGrid.label + " 約" +
+          Math.round(depressionGrid.spacingM) + " m間隔グリッド" : "") +
+      " · 地図の紫丸=橋、水色丸=窪地（推定）";
     routeResult.appendChild(heading);
     for (const line of lines) {
       const paragraph = document.createElement("p");

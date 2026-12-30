@@ -7,6 +7,31 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.17.0 - 2026-12-31
+
+### Changed
+
+- Route check depression detection （窪地判定）: the evacuation /
+  wheelchair route check now estimates depressions where water might
+  collect from an elevation grid around the route (about 10 m
+  spacing, preferring the roughly 5 m GSI DEM5A tiles over 1 m data,
+  falling back to DEM10B), using a priority-flood fill — the depth
+  between the filled DEM and the original DEM flags cells where water
+  would pond, following the idea of QGIS/GRASS r.fill.dir depression
+  extraction (reference:
+  https://qiita.com/koukita/items/956c2b94a66f8209c657 — method
+  only, no text or images reproduced). Spots where the route crosses
+  a depression are reported with an estimated depth in the CLI and
+  the browser viewer, and `--avoid-depressions` (viewer checkbox)
+  re-searches with the recommended route's depressions excluded,
+  like `--avoid-bridges`. If the grid cannot be built, the previous
+  profile-based low-section check is used as a fallback. This is a
+  terrain-only estimate: drainage facilities and artificial
+  structures can make the real situation differ, and it is not a
+  substitute for official hazard maps or live information, nor a
+  guarantee of safety. In Python: `wrgd.depression`
+  (`build_depression_grid` / `fill_depression_depths`).
+
 ## v1.16.0 - 2026-12-30
 
 ### Added
