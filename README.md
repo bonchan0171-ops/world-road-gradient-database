@@ -103,6 +103,11 @@ WRGD currently supports:
   GPX waypoints as controls — straight-line vs. run distance, detour
   ratio, ascent, time and pace per leg, plus the most-detoured and
   toughest legs (an estimate, not official results or lap analysis)
+- Climbing mode (`--mode climbing`): approach walk (distance,
+  ascent/descent, steepest part over about 100 m, time estimate) and
+  an estimated rock wall (height, angle, slab / near-vertical /
+  overhang-like guide, Tokyo Tower conversion) — an estimate that
+  does not guarantee the actual wall angle, climbability, or safety
 - Share-card image of your result (distance, ascent, corners, hairpins,
   climb badge, bird's-eye view of the route) to post on social media
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30),
@@ -290,6 +295,28 @@ has an オリエンテーリング mode with the same record.
 wrgd analyze --route course.gpx --dem gsi --mode orienteering --share-card card.svg
 ```
 
+Rock climbers get an approach-and-wall record: add
+`--mode climbing` and the track is split into the approach walk
+(everything before the wall: distance, cumulative ascent/descent,
+the steepest part as the steepest average over about 100 m, and a
+time estimate of 3 km/h on the flat plus 1 hour per 300 m of
+ascent, no breaks — a slower pace for a heavy pack) and the wall
+itself, estimated as the steepest continuous section (gradient
+100 % or more, at least 5 m of height) with the largest height.
+The wall angle comes from height ÷ horizontal distance, with a
+rough guide: under 55° slab （スラブ）, 55–80° near vertical
+（垂直に近い）, 80° or more overhang-like （オーバーハング気味）,
+plus a Tokyo Tower (333 m) conversion of the wall height. This is
+an estimate from the track and elevation only and does not
+guarantee the actual wall angle, climbability, or safety — check
+local information and guidebooks first. In Python:
+`from wrgd.analysis import analyze_climbing`. The browser viewer
+has a クライミング mode with the same record.
+
+```bash
+wrgd analyze --route crag.gpx --dem gsi --mode climbing --share-card card.svg
+```
+
 Before you go, you can also check a course's slope in advance
 （ゲレンデ下調べ）: pick a resort and a course in the browser viewer,
 or from the CLI, and WRGD measures the course line from
@@ -452,8 +479,11 @@ a "累積標高◯◯m制覇！" badge, cumulative ascent/descent, effort km,
 highest point, and steepest climb. In orienteering mode it becomes a
 leg review: a "◯レッグ完走！" (legs completed!) badge, run distance,
 total straight-line distance, overall detour ratio, cumulative
-ascent, control count, and average pace — no place names, coordinates,
-or map on the card
+ascent, control count, and average pace. In climbing mode it
+becomes an approach-and-wall record: a "高さ◯mの壁！" (wall height!)
+badge, approach distance and ascent, steepest part, and the
+estimated wall height, angle, and angle guide — no place names,
+coordinates, or map on the card
 to `wrgd analyze` (the demo writes `share_card.svg` automatically).
 In Python: `from wrgd.visualization import write_share_card`.
 

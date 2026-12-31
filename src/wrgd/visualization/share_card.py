@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from wrgd.analysis.climbing import analyze_climbing
 from wrgd.analysis.climbs import detect_climbs
 from wrgd.analysis.corners import analyze_corners
 from wrgd.analysis.hike import analyze_hike
@@ -305,7 +306,16 @@ def _bird_view(
     # 急カーブ・ヘアピンの場所にリングを付ける（ビューアの地図と同じ色）。
     for corner in (
         corners.corners
-        if mode not in ("hike", "ski", "snowboard", "run", "trail", "orienteering")
+        if mode
+        not in (
+            "hike",
+            "ski",
+            "snowboard",
+            "run",
+            "trail",
+            "orienteering",
+            "climbing",
+        )
         else []
     ):
         if corner.category not in ("sharp", "hairpin"):
@@ -391,7 +401,8 @@ def build_share_card_svg(
         title: カードに載せるルート名（ファイル名など）。
         mode: "road"（峠とコーナー）、"hike"（山の記録）、
             "ski"/"snowboard"（滑走の記録）、"run"（坂道トレーニング）、
-            "trail"（トレイルラン）、"orienteering"（オリエンテーリング）。
+            "trail"（トレイルラン）、"orienteering"（オリエンテーリング）、
+            "climbing"（クライミング）。
         orienteering: オリエンテーリングの集計（コントロール・時刻つき）。
             mode が "orienteering" で渡されなければ全体集計のみで作る。
             カードには地名・座標・地図は入れない（場所を伏せる）。
@@ -412,10 +423,44 @@ def build_share_card_svg(
     ski = analyze_ski(segment) if mode in ("ski", "snowboard") else None
     run = analyze_run(segment) if mode == "run" else None
     trail = analyze_trail(segment) if mode == "trail" else None
+    climbing = analyze_climbing(segment) if mode == "climbing" else None
     if mode == "orienteering" and orienteering is None:
         orienteering = analyze_orienteering(segment)
     badge: str | None
-    if orienteering is not None:
+    if climbing is not None:
+        badge = (
+            f"高さ{climbing.wall.height_m:.0f}mの壁！"
+            if climbing.wall is not None
+            else f"アプローチ{climbing.approach_distance_m / 1000:.1f}km！"
+        )
+        wall_angle = (
+            f"約{climbing.wall.angle_deg:.0f} 度"
+            if climbing.wall is not None
+            else "なし"
+        )
+        wall_category = climbing.wall.category if climbing.wall is not None else "なし"
+        steepest = (
+            f"平均{climbing.approach_steepest.average_gradient_pct:.0f} %"
+            if climbing.approach_steepest is not None
+            else "なし"
+        )
+        stats = [
+            ("アプローチ距離", f"{climbing.approach_distance_m / 1000:.1f} km"),
+            ("アプローチ登り", f"{climbing.approach_ascent_m:.0f} m"),
+            ("一番キツい所", steepest),
+            (
+                "壁の高さ（推定）",
+                (
+                    f"{climbing.wall.height_m:.0f} m"
+                    if climbing.wall is not None
+                    else "なし"
+                ),
+            ),
+            ("壁の傾き（推定）", wall_angle),
+            ("傾きの目安", wall_category),
+        ]
+        subtitle = "クライミングの記録"
+    elif orienteering is not None:
         badge = (
             f"{len(orienteering.legs)}レッグ完走！"
             if orienteering.legs

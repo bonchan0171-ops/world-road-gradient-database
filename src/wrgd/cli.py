@@ -8,6 +8,10 @@ from pathlib import Path
 
 import rasterio.errors
 
+from wrgd.analysis.climbing import (
+    DISCLAIMER as CLIMBING_DISCLAIMER,
+)
+from wrgd.analysis.climbing import analyze_climbing
 from wrgd.analysis.climbs import detect_climbs
 from wrgd.analysis.corners import analyze_corners
 from wrgd.analysis.difficulty import calculate_difficulty
@@ -350,6 +354,49 @@ def print_trail(road_segment: RoadSegment) -> None:
             f"{descent.distance_m:.0f} mの間、"
             f"平均{abs(descent.average_gradient_pct):.1f} %の下り"
         )
+
+
+def print_climbing(road_segment: RoadSegment) -> None:
+    """クライミングの記録（アプローチと岩壁）を表示する。推定・目安。"""
+    climbing = analyze_climbing(road_segment)
+    print()
+    print("クライミングの記録（アプローチと岩壁の推定）:")
+    print(
+        f"  アプローチ: 距離 {climbing.approach_distance_m / 1000:.2f} km / "
+        f"累積登り {climbing.approach_ascent_m:.0f} m / "
+        f"累積下り {climbing.approach_descent_m:.0f} m"
+    )
+    if climbing.approach_steepest is not None:
+        steepest = climbing.approach_steepest
+        print(
+            f"  アプローチで一番キツい所: "
+            f"{steepest.start_distance_m / 1000:.2f} km地点から"
+            f"{steepest.distance_m:.0f} mの間、"
+            f"平均{steepest.average_gradient_pct:.1f} %の登り"
+        )
+    print(
+        f"  アプローチ所要時間目安: "
+        f"{format_course_time(climbing.approach_time_hours)}"
+        "（平地3 km/h＋登り300 mごとに1時間、休憩なし）"
+    )
+    if climbing.wall is None:
+        print(
+            "  岩壁とみなせる急な区間（勾配100 %以上の登りが連続し"
+            "標高差5 m以上）が見つかりませんでした"
+        )
+    else:
+        wall = climbing.wall
+        print(
+            f"  岩壁（推定）: {wall.start_distance_m / 1000:.2f} km地点から、"
+            f"高さ {wall.height_m:.0f} m / 水平距離 "
+            f"{wall.horizontal_distance_m:.0f} m / 傾き約{wall.angle_deg:.0f} 度"
+            f"（{wall.category}の目安）"
+        )
+        print(
+            f"  壁の高さは東京タワー（333 m）約"
+            f"{climbing.wall_tokyo_tower_count:.2f}個分"
+        )
+    print(f"  注意: {CLIMBING_DISCLAIMER}")
 
 
 def print_orienteering(summary: OrienteeringSummary) -> None:
@@ -898,6 +945,8 @@ def run_demo_command(args: argparse.Namespace) -> None:
         print_trail(result.segment)
     elif args.mode == "orienteering":
         print_orienteering(demo_orienteering_summary(result.segment))
+    elif args.mode == "climbing":
+        print_climbing(result.segment)
     else:
         print_climbs(result.segment)
         print_corners(result.segment)
@@ -1218,7 +1267,16 @@ def main() -> None:
 
     analyze.add_argument(
         "--mode",
-        choices=["road", "hike", "ski", "snowboard", "run", "trail", "orienteering"],
+        choices=[
+            "road",
+            "hike",
+            "ski",
+            "snowboard",
+            "run",
+            "trail",
+            "orienteering",
+            "climbing",
+        ],
         default="road",
         help=(
             "'hike' for a hiker's mountain record (summit check, steep "
@@ -1227,7 +1285,8 @@ def main() -> None:
             "runner's hill-training record, 'trail' for a trail-running "
             "record (cumulative ascent and effort km), 'orienteering' "
             "for a leg-by-leg review (GPX waypoints as controls, detour "
-            "ratio per leg); default "
+            "ratio per leg), 'climbing' for a rock-climbing "
+            "record (approach and estimated wall height/angle); default "
             "'road' (climbs and corners)"
         ),
     )
@@ -1390,7 +1449,16 @@ def main() -> None:
     )
     demo_parser.add_argument(
         "--mode",
-        choices=["road", "hike", "ski", "snowboard", "run", "trail", "orienteering"],
+        choices=[
+            "road",
+            "hike",
+            "ski",
+            "snowboard",
+            "run",
+            "trail",
+            "orienteering",
+            "climbing",
+        ],
         default="road",
         help=(
             "'hike' for a mountain record, 'ski'/'snowboard' for a run "
@@ -1451,7 +1519,8 @@ def main() -> None:
         return
 
     if (
-        args.mode in ("hike", "ski", "snowboard", "run", "trail", "orienteering")
+        args.mode
+        in ("hike", "ski", "snowboard", "run", "trail", "orienteering", "climbing")
         and args.network
     ):
         print(f"Error: --mode {args.mode} is only available with --route.")
@@ -1586,6 +1655,8 @@ def main() -> None:
         elif args.mode == "orienteering":
             assert orienteering_summary is not None
             print_orienteering(orienteering_summary)
+        elif args.mode == "climbing":
+            print_climbing(road_segment)
         else:
             print_climbs(road_segment)
             print_corners(road_segment)

@@ -42,7 +42,10 @@ distribution, to ランナー (run) for a hill-training record, or to
 オリエンテーリング (orienteering) for a leg-by-leg review: GPX
 waypoints are treated as controls, with straight-line vs. run
 distance and a detour ratio per leg (an estimate, not official
-results or lap analysis). You can also download a share-card image
+results or lap analysis), or to クライミング (climbing) for a
+rock-climbing record: the approach walk and an estimated wall
+height and angle (an estimate that does not guarantee the actual
+wall angle, climbability, or safety). You can also download a share-card image
 (PNG) of the result — a bird's-eye view of the route lifted by its
 elevation and colored by gradient, so the corners and the ups and
 downs show in one picture — to post on social media. Everything runs in your browser; the file
@@ -64,7 +67,8 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 <label><input type="radio" name="mode" value="ski"/> スキー/スノボ</label>
 <label><input type="radio" name="mode" value="run"/> ランナー</label>
 <label><input type="radio" name="mode" value="trail"/> トレイルラン</label>
-<label><input type="radio" name="mode" value="orienteering"/> オリエンテーリング</label></p>
+<label><input type="radio" name="mode" value="orienteering"/> オリエンテーリング</label>
+<label><input type="radio" name="mode" value="climbing"/> クライミング</label></p>
 <div id="gelande" style="margin:16px 0">
 <strong>ゲレンデ下調べ</strong>（滑る前にコースの斜度を確認）:
 <select id="gelande-resort"><option value="">ゲレンデを選ぶ</option></select>
@@ -181,7 +185,13 @@ is estimated as the nearest track point, so times and places may
 differ from the actual punch; the detour ratio is run distance
 divided by straight-line distance, and the toughest leg is the one
 with the most ascent per km — a rough guide, not official results
-or lap analysis. All use the same
+or lap analysis. In climbing mode, the wall is estimated as the
+steepest continuous section (gradient 100 % or more, at least 5 m
+of height); its angle guide is under 55° slab, 55–80° near
+vertical, 80° or more overhang-like, and the approach time is a
+rough estimate (3 km/h on the flat plus 1 hour per 300 m of
+ascent, no breaks) — an estimate that does not guarantee the
+actual wall angle, climbability, or safety. All use the same
 method as the
 <a href="https://github.com/bonchan0171-ops/world-road-gradient-database">WRGD Python library</a>.
 Map data © OpenStreetMap contributors.</small></p>
@@ -873,6 +883,66 @@ function analyzeOrienteering(points, cumulative, elevations, controls) {
   return result;
 }
 
+
+// Python版 wrgd.analysis.climbing と同じ方法・目安。
+// 壁は勾配100%以上が連続し標高差5m以上の区間のうち標高差が最大のもの。
+// 推定であり実際の壁の傾きや登攀可否・安全を保証しない。
+function analyzeClimbing(cumulative, elevations) {
+  const merged = [];
+  for (let i = 0; i + 1 < elevations.length; i++) {
+    const distance = cumulative[i + 1] - cumulative[i];
+    const gain = elevations[i + 1] - elevations[i];
+    const gradient = distance > 0 ? gain / distance * 100 : Infinity;
+    if (gain <= 0 || gradient < 100) continue;
+    if (merged.length && i <= merged[merged.length - 1][1]) {
+      merged[merged.length - 1][1] = i + 1;
+    } else {
+      merged.push([i, i + 1]);
+    }
+  }
+  const candidates = merged.filter(([a, b]) => elevations[b] - elevations[a] >= 5);
+  let wall = null;
+  let approachEnd = elevations.length - 1;
+  if (candidates.length) {
+    const [start, end] = candidates.reduce((a, b) =>
+      elevations[b[1]] - elevations[b[0]] >
+        elevations[a[1]] - elevations[a[0]] ? b : a);
+    approachEnd = start;
+    const horizontalM = cumulative[end] - cumulative[start];
+    const heightM = elevations[end] - elevations[start];
+    const angleDeg = Math.atan2(heightM, horizontalM) * 180 / Math.PI;
+    wall = {
+      startKm: cumulative[start] / 1000, horizontalM, heightM, angleDeg,
+      category: angleDeg < 55 ? "スラブ（緩い）" :
+        angleDeg < 80 ? "垂直に近い" : "オーバーハング気味",
+      tokyoTowerCount: heightM / 333,
+    };
+  }
+  let approachAscent = 0, approachDescent = 0;
+  for (let i = 0; i < approachEnd; i++) {
+    const diff = elevations[i + 1] - elevations[i];
+    if (diff > 0) approachAscent += diff; else approachDescent -= diff;
+  }
+  let steepest = null;
+  let end = 0;
+  for (let start = 0; start < approachEnd; start++) {
+    end = Math.max(end, start + 1);
+    while (end < approachEnd && cumulative[end] - cumulative[start] < 100) end++;
+    const distanceM = cumulative[end] - cumulative[start];
+    if (distanceM < 30) continue;
+    const avg = (elevations[end] - elevations[start]) / distanceM * 100;
+    if (!steepest || avg > steepest.avg) {
+      steepest = { startKm: cumulative[start] / 1000, distanceM, avg };
+    }
+  }
+  if (steepest && steepest.avg <= 0) steepest = null;
+  const approachDistanceM = cumulative[approachEnd];
+  return {
+    approachDistanceM, approachAscent, approachDescent, steepest, wall,
+    approachTimeHours: approachDistanceM / 1000 / 3 + approachAscent / 300,
+  };
+}
+
 // 解析結果を1200×630のシェアカードPNGにしてダウンロードする。
 // Python版 wrgd.visualization.share_card と同じ要素・言い回し・配置。
 // 主役は斜め上から見た鳥瞰図で、標高で持ち上げたリボンの壁として
@@ -901,6 +971,7 @@ function downloadShareCard() {
   const runMode = currentMode === "run";
   const trailMode = currentMode === "trail";
   const orienteeringMode = currentMode === "orienteering";
+  const climbingMode = currentMode === "climbing";
   const hike = hikeMode ?
     analyzeHike(d.cumulative, d.elevations, d.ascent, d.descent) : null;
   const ski = skiMode ? analyzeSki(d.cumulative, d.elevations) : null;
@@ -908,13 +979,20 @@ function downloadShareCard() {
     analyzeRunTrail(d.cumulative, d.elevations, d.ascent, d.descent) : null;
   const orienteering = orienteeringMode ?
     analyzeOrienteering(d.points, d.cumulative, d.elevations, d.controls) : null;
-  ctx.fillText(orienteeringMode ? "オリエンテーリングの記録" :
+  const climbing = climbingMode ?
+    analyzeClimbing(d.cumulative, d.elevations) : null;
+  ctx.fillText(climbingMode ? "クライミングの記録" :
+    orienteeringMode ? "オリエンテーリングの記録" :
     skiMode ? "滑走の記録" :
     trailMode ? "トレイルランの記録" :
     runMode ? "坂道トレーニングの記録" :
     hikeMode ? "山の記録" : "峠とコーナーの記録", 60, 140);
   let badge = null;
-  if (orienteeringMode) {
+  if (climbingMode) {
+    badge = climbing.wall ?
+      "高さ" + Math.round(climbing.wall.heightM) + "mの壁！" :
+      "アプローチ" + (climbing.approachDistanceM / 1000).toFixed(1) + "km！";
+  } else if (orienteeringMode) {
     badge = orienteering.legs.length ?
       orienteering.legs.length + "レッグ完走！" :
       (orienteering.distanceM / 1000).toFixed(1) + "km完走！";
@@ -1072,7 +1150,7 @@ function downloadShareCard() {
     ctx.stroke();
   }
   // 急カーブ・ヘアピンの場所にリングを付ける（地図表示と同じ色）。
-  for (const corner of hikeMode || skiMode || runMode || trailMode || orienteeringMode ? [] : d.corners) {
+  for (const corner of hikeMode || skiMode || runMode || trailMode || orienteeringMode || climbingMode ? [] : d.corners) {
     if (corner.category !== "sharp" && corner.category !== "hairpin") continue;
     let nearest = 0;
     let bestDistance = Infinity;
@@ -1156,7 +1234,18 @@ function downloadShareCard() {
     ctx.textAlign = "left";
   }
   const hairpins = d.corners.filter((c) => c.category === "hairpin").length;
-  const stats = orienteeringMode ? [
+  const stats = climbingMode ? [
+    ["アプローチ距離", (climbing.approachDistanceM / 1000).toFixed(1) + " km"],
+    ["アプローチ登り", Math.round(climbing.approachAscent) + " m"],
+    ["一番キツい所",
+      climbing.steepest ?
+        "平均" + Math.round(climbing.steepest.avg) + " %" : "なし"],
+    ["壁の高さ（推定）",
+      climbing.wall ? Math.round(climbing.wall.heightM) + " m" : "なし"],
+    ["壁の傾き（推定）",
+      climbing.wall ? "約" + Math.round(climbing.wall.angleDeg) + " 度" : "なし"],
+    ["傾きの目安", climbing.wall ? climbing.wall.category : "なし"],
+  ] : orienteeringMode ? [
     ["走った距離", (orienteering.distanceM / 1000).toFixed(1) + " km"],
     ["直線距離の合計", orienteering.straightTotalM !== null ?
       (orienteering.straightTotalM / 1000).toFixed(1) + " km" : "なし"],
@@ -1599,6 +1688,43 @@ function render(name, points, source, controls) {
         "実際にパンチした時刻・地点とは限りません。";
       stats.appendChild(oriNote);
     }
+  }
+
+
+  if (currentMode === "climbing") {
+    const climbing = analyzeClimbing(cumulative, elevations);
+    const climbingHeading = document.createElement("h3");
+    climbingHeading.textContent = "クライミングの記録（アプローチと岩壁の推定）";
+    stats.appendChild(climbingHeading);
+    let text = "アプローチ: 距離 " +
+      (climbing.approachDistanceM / 1000).toFixed(2) + " km · 累積登り " +
+      Math.round(climbing.approachAscent) + " m · 累積下り " +
+      Math.round(climbing.approachDescent) + " m";
+    if (climbing.steepest) {
+      text += " · 一番キツい所: " + climbing.steepest.startKm.toFixed(2) +
+        " km地点から" + Math.round(climbing.steepest.distanceM) +
+        " mの間、平均" + climbing.steepest.avg.toFixed(1) + " %の登り";
+    }
+    text += " · アプローチ所要時間目安 " +
+      formatCourseTime(climbing.approachTimeHours) +
+      "（平地3 km/h＋登り300 mごとに1時間、休憩なし）";
+    if (!climbing.wall) {
+      text += "。岩壁とみなせる急な区間（勾配100 %以上の登りが連続し" +
+        "標高差5 m以上）が見つかりませんでした。";
+    } else {
+      text += " · 岩壁（推定）: " + climbing.wall.startKm.toFixed(2) +
+        " km地点から、高さ " + Math.round(climbing.wall.heightM) +
+        " m / 水平距離 " + Math.round(climbing.wall.horizontalM) +
+        " m / 傾き約" + Math.round(climbing.wall.angleDeg) + " 度（" +
+        climbing.wall.category + "の目安）· 壁の高さは東京タワー（333 m）約" +
+        climbing.wall.tokyoTowerCount.toFixed(2) + "個分。";
+    }
+    text += "注意: 軌跡と標高からの推定であり、実際の壁の傾きや" +
+      "登攀可否・安全を保証しません。現地の情報やガイドブック等を" +
+      "優先してください。";
+    const climbingSummary = document.createElement("p");
+    climbingSummary.textContent = text;
+    stats.appendChild(climbingSummary);
   }
 
   lastRender = { name, points, source, controls };
