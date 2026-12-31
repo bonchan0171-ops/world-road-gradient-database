@@ -1,5 +1,6 @@
 """WRGD analysis utilities."""
 
+from .climbing import analyze_climbing, estimate_approach_time_hours, wall_category
 from .climbs import categorize_climb, climb_score, detect_climbs
 from .corners import analyze_corners, categorize_corner, detect_corners
 from .difficulty import calculate_difficulty
@@ -11,6 +12,9 @@ from .ski import analyze_ski, slope_level
 from .statistics import calculate_statistics
 
 __all__ = [
+    "analyze_climbing",
+    "estimate_approach_time_hours",
+    "wall_category",
     "categorize_climb",
     "climb_score",
     "detect_climbs",

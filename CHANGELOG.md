@@ -7,6 +7,28 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.20.0 - 2026-12-31
+
+### Added
+
+- Climbing mode （ロッククライミング向け, `--mode climbing` for
+  `analyze` and `demo`, plus a matching browser-viewer mode): the
+  track is split into the approach walk (distance, cumulative
+  ascent/descent, steepest part as the steepest average over about
+  100 m, and a time estimate of 3 km/h on the flat plus 1 hour per
+  300 m of ascent, no breaks) and an estimated rock wall — the
+  steepest continuous section (gradient 100 % or more, at least
+  5 m of height) with the largest height — with wall height,
+  horizontal distance, angle from height ÷ horizontal distance, a
+  rough angle guide (under 55° slab （スラブ（緩い）), 55–80° near
+  vertical （垂直に近い）, 80° or more overhang-like
+  （オーバーハング気味）), and a Tokyo Tower (333 m) conversion of
+  the wall height. This is an estimate from the track and elevation
+  only and does not guarantee the actual wall angle, climbability,
+  or safety. The share card becomes an approach-and-wall record
+  ("高さ◯mの壁！" badge) with no place names, coordinates, or map.
+  In Python: `wrgd.analysis.analyze_climbing`.
+
 ## v1.19.0 - 2026-12-31
 
 ### Added
