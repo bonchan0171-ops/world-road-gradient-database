@@ -70,6 +70,7 @@ This project is a good fit for:
 - 🚴 Cycling route analysis
 - 🥾 Hiking and mountain records
 - 🏃 Running and trail-running records
+- 🧭 Orienteering leg-by-leg review
 - ⛷ Ski and snowboard run records
 - 🚗 Navigation and route planning
 - 🚛 Logistics optimization
@@ -98,6 +99,10 @@ WRGD currently supports:
 - Trail-running mode (`--mode trail`): cumulative ascent （累積標高）,
   effort km (distance + ascent/100), highest point, steepest climb,
   and the steepest descent
+- Orienteering mode (`--mode orienteering`): leg-by-leg review with
+  GPX waypoints as controls — straight-line vs. run distance, detour
+  ratio, ascent, time and pace per leg, plus the most-detoured and
+  toughest legs (an estimate, not official results or lap analysis)
 - Share-card image of your result (distance, ascent, corners, hairpins,
   climb badge, bird's-eye view of the route) to post on social media
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30),
@@ -263,6 +268,28 @@ cumulative ascent and effort km. In Python:
 wrgd analyze --route trail.gpx --dem gsi --mode trail --share-card card.svg
 ```
 
+Orienteers get a leg-by-leg review: add `--mode orienteering` and
+the GPX waypoints (`wpt`) are treated as controls. The track is split
+into legs (start → each control → finish; a waypoint near the track
+start/end becomes the start/finish name), and each leg shows
+straight-line distance, run distance, detour ratio (run ÷ straight),
+ascent, time and pace when the GPX has timestamps, plus the
+most-detoured leg (largest detour ratio) and the toughest leg (most
+ascent per km, a rough guide). Without waypoints you still get the
+totals: distance, cumulative ascent/descent, duration and average
+pace. Passing points are estimated as the nearest track point in
+order, so they may differ from the actual punch — this is an
+estimate, not official results or lap analysis. The idea follows
+the post-race review of Handrail, an orienteering event-support tool
+(https://handrail.irohaori.work/); no text, images, design, or code
+were reproduced. In Python:
+`from wrgd.analysis import analyze_orienteering`. The browser viewer
+has an オリエンテーリング mode with the same record.
+
+```bash
+wrgd analyze --route course.gpx --dem gsi --mode orienteering --share-card card.svg
+```
+
 Before you go, you can also check a course's slope in advance
 （ゲレンデ下調べ）: pick a resort and a course in the browser viewer,
 or from the CLI, and WRGD measures the course line from
@@ -422,7 +449,11 @@ hill-training record: a "累積◯◯mを駆け上がった！" badge, cumulativ
 ascent/descent, steepest hill, steep-slope share, and the Tokyo
 Tower conversion. In trail mode it becomes a trail-running record:
 a "累積標高◯◯m制覇！" badge, cumulative ascent/descent, effort km,
-highest point, and steepest climb
+highest point, and steepest climb. In orienteering mode it becomes a
+leg review: a "◯レッグ完走！" (legs completed!) badge, run distance,
+total straight-line distance, overall detour ratio, cumulative
+ascent, control count, and average pace — no place names, coordinates,
+or map on the card
 to `wrgd analyze` (the demo writes `share_card.svg` automatically).
 In Python: `from wrgd.visualization import write_share_card`.
 

@@ -38,7 +38,11 @@ mountain record: summit check, steep sections, and a course-time
 estimate for hikers, to スキー/スノボ (ski/snowboard) for a run
 record: how many runs, the steepest slope in degrees, and the slope
 distribution, to ランナー (run) for a hill-training record, or to
-トレイルラン (trail) for cumulative ascent and effort km. You can also download a share-card image
+トレイルラン (trail) for cumulative ascent and effort km, or to
+オリエンテーリング (orienteering) for a leg-by-leg review: GPX
+waypoints are treated as controls, with straight-line vs. run
+distance and a detour ratio per leg (an estimate, not official
+results or lap analysis). You can also download a share-card image
 (PNG) of the result — a bird's-eye view of the route lifted by its
 elevation and colored by gradient, so the corners and the ups and
 downs show in one picture — to post on social media. Everything runs in your browser; the file
@@ -59,7 +63,8 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 <label><input type="radio" name="mode" value="hike"/> 山</label>
 <label><input type="radio" name="mode" value="ski"/> スキー/スノボ</label>
 <label><input type="radio" name="mode" value="run"/> ランナー</label>
-<label><input type="radio" name="mode" value="trail"/> トレイルラン</label></p>
+<label><input type="radio" name="mode" value="trail"/> トレイルラン</label>
+<label><input type="radio" name="mode" value="orienteering"/> オリエンテーリング</label></p>
 <div id="gelande" style="margin:16px 0">
 <strong>ゲレンデ下調べ</strong>（滑る前にコースの斜度を確認）:
 <select id="gelande-resort"><option value="">ゲレンデを選ぶ</option></select>
@@ -170,7 +175,13 @@ mode, runs and lifts are separated by elevation reversals of 10 m or
 more (a run needs at least 30 m of drop over 100 m), the steepest
 slope is the steepest average over about 100 m, and the level guide
 is under 20° beginner, 20–30° intermediate, 30° or more advanced —
-all estimates, not official course ratings. All use the same
+all estimates, not official course ratings. In orienteering mode,
+GPX waypoints are treated as controls and each leg's passing point
+is estimated as the nearest track point, so times and places may
+differ from the actual punch; the detour ratio is run distance
+divided by straight-line distance, and the toughest leg is the one
+with the most ascent per km — a rough guide, not official results
+or lap analysis. All use the same
 method as the
 <a href="https://github.com/bonchan0171-ops/world-road-gradient-database">WRGD Python library</a>.
 Map data © OpenStreetMap contributors.</small></p>
@@ -190,7 +201,7 @@ let lastRender = null;
 for (const radio of document.querySelectorAll('input[name="mode"]')) {
   radio.addEventListener("change", () => {
     currentMode = radio.value;
-    if (lastRender) render(lastRender.name, lastRender.points, lastRender.source);
+    if (lastRender) render(lastRender.name, lastRender.points, lastRender.source, lastRender.controls);
   });
 }
 
@@ -223,6 +234,7 @@ function parseGpx(text) {
   if (doc.querySelector("parsererror")) throw new Error("Could not parse GPX (invalid XML).");
   let nodes = doc.getElementsByTagName("trkpt");
   if (!nodes.length) nodes = doc.getElementsByTagName("rtept");
+  const hasTrack = nodes.length > 0;
   if (!nodes.length) nodes = doc.getElementsByTagName("wpt");
   const points = [];
   for (const node of nodes) {
@@ -231,10 +243,27 @@ function parseGpx(text) {
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
     const eleNode = node.getElementsByTagName("ele")[0];
     const ele = eleNode ? parseFloat(eleNode.textContent) : NaN;
-    points.push({ lat, lon, ele: Number.isFinite(ele) ? ele : null });
+    const timeNode = node.getElementsByTagName("time")[0];
+    const time = timeNode ? Date.parse(timeNode.textContent) : NaN;
+    points.push({ lat, lon,
+      ele: Number.isFinite(ele) ? ele : null,
+      time: Number.isFinite(time) ? time : null });
   }
   if (points.length < 2) throw new Error("No track points found in this GPX file.");
-  return points;
+  // オリエンテーリング用: ウェイポイントをコントロールとみなす。
+  const controls = [];
+  if (hasTrack) {
+    for (const node of doc.getElementsByTagName("wpt")) {
+      const lat = parseFloat(node.getAttribute("lat"));
+      const lon = parseFloat(node.getAttribute("lon"));
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      const nameNode = node.getElementsByTagName("name")[0];
+      const name = nameNode && nameNode.textContent.trim() ?
+        nameNode.textContent.trim() : String(controls.length + 1);
+      controls.push({ name, lat, lon });
+    }
+  }
+  return { points, controls };
 }
 
 // 国土地理院の標高タイル（出典: 国土地理院）。Python版
@@ -743,6 +772,107 @@ function drawProfile(cumulative, elevations, gradients) {
 }
 
 
+
+// Python版 wrgd.analysis.orienteering と同じ方法・目安。
+// ウェイポイントをコントロールとみなし、通過点は軌跡上で最も近い点
+// （順番に探す）からの推定。公式の成績・ラップ解析ではない試算。
+function formatDurationJa(seconds) {
+  const total = Math.round(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total % 3600 / 60);
+  const secs = total % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return hours ? hours + "時間" + pad(minutes) + "分" + pad(secs) + "秒" :
+    minutes + "分" + pad(secs) + "秒";
+}
+function formatPaceJa(paceSPerKm) {
+  const total = Math.round(paceSPerKm);
+  return Math.floor(total / 60) + ":" +
+    String(total % 60).padStart(2, "0") + "/km";
+}
+function analyzeOrienteering(points, cumulative, elevations, controls) {
+  const totalM = cumulative[cumulative.length - 1];
+  let ascent = 0, descent = 0;
+  for (let i = 1; i < elevations.length; i++) {
+    const diff = elevations[i] - elevations[i - 1];
+    if (diff > 0) ascent += diff; else descent -= diff;
+  }
+  const durationOf = (start, end) => {
+    const begin = points[start].time, finish = points[end].time;
+    if (begin === null || finish === null || finish < begin) return null;
+    return (finish - begin) / 1000;
+  };
+  const duration = durationOf(0, points.length - 1);
+  const result = {
+    distanceM: totalM, ascent, descent, duration,
+    pace: duration !== null && totalM > 0 ? duration / (totalM / 1000) : null,
+    controlCount: controls.length, legs: [],
+    mostDetoured: null, toughest: null,
+    straightTotalM: null, overallDetour: null,
+  };
+  if (!controls.length) return result;
+  const boundaries = [{ name: "スタート", index: 0, lat: points[0].lat, lon: points[0].lon }];
+  let searchFrom = 0;
+  for (const control of controls) {
+    let index = searchFrom, best = Infinity;
+    for (let i = searchFrom; i < points.length; i++) {
+      const d = haversine(points[i], control);
+      if (d < best) { best = d; index = i; }
+    }
+    searchFrom = index;
+    if (index === 0 && haversine(points[0], control) <= 30) {
+      boundaries[0] = { name: control.name, index: 0, lat: control.lat, lon: control.lon };
+    } else if (index === boundaries[boundaries.length - 1].index) {
+      boundaries[boundaries.length - 1] =
+        { name: control.name, index, lat: control.lat, lon: control.lon };
+    } else {
+      boundaries.push({ name: control.name, index, lat: control.lat, lon: control.lon });
+    }
+  }
+  const lastIndex = points.length - 1;
+  const lastBoundary = boundaries[boundaries.length - 1];
+  if (lastBoundary.index !== lastIndex ||
+      haversine(points[lastIndex], lastBoundary) > 30) {
+    boundaries.push({ name: "フィニッシュ", index: lastIndex,
+      lat: points[lastIndex].lat, lon: points[lastIndex].lon });
+  }
+  for (let k = 0; k + 1 < boundaries.length; k++) {
+    const from = boundaries[k], to = boundaries[k + 1];
+    const runM = cumulative[to.index] - cumulative[from.index];
+    const straightM = haversine(from, to);
+    let legAscent = 0, legDescent = 0;
+    for (let i = from.index; i < to.index; i++) {
+      const diff = elevations[i + 1] - elevations[i];
+      if (diff > 0) legAscent += diff; else legDescent -= diff;
+    }
+    const legDuration = durationOf(from.index, to.index);
+    result.legs.push({
+      index: k + 1, fromName: from.name, toName: to.name,
+      straightM, runM,
+      detour: straightM >= 1 ? runM / straightM : null,
+      ascent: legAscent, descent: legDescent, duration: legDuration,
+      pace: legDuration !== null && runM > 0 ?
+        legDuration / (runM / 1000) : null,
+      climbPerKm: runM > 0 ? legAscent / (runM / 1000) : 0,
+    });
+  }
+  const detoured = result.legs.filter((leg) => leg.detour !== null);
+  if (detoured.length) {
+    result.mostDetoured =
+      detoured.reduce((a, b) => b.detour > a.detour ? b : a);
+  }
+  if (result.legs.length) {
+    result.toughest =
+      result.legs.reduce((a, b) => b.climbPerKm > a.climbPerKm ? b : a);
+    result.straightTotalM =
+      result.legs.reduce((sum, leg) => sum + leg.straightM, 0);
+    if (result.straightTotalM >= 1) {
+      result.overallDetour = totalM / result.straightTotalM;
+    }
+  }
+  return result;
+}
+
 // 解析結果を1200×630のシェアカードPNGにしてダウンロードする。
 // Python版 wrgd.visualization.share_card と同じ要素・言い回し・配置。
 // 主役は斜め上から見た鳥瞰図で、標高で持ち上げたリボンの壁として
@@ -770,17 +900,25 @@ function downloadShareCard() {
   const skiMode = currentMode === "ski";
   const runMode = currentMode === "run";
   const trailMode = currentMode === "trail";
+  const orienteeringMode = currentMode === "orienteering";
   const hike = hikeMode ?
     analyzeHike(d.cumulative, d.elevations, d.ascent, d.descent) : null;
   const ski = skiMode ? analyzeSki(d.cumulative, d.elevations) : null;
   const runTrail = runMode || trailMode ?
     analyzeRunTrail(d.cumulative, d.elevations, d.ascent, d.descent) : null;
-  ctx.fillText(skiMode ? "滑走の記録" :
+  const orienteering = orienteeringMode ?
+    analyzeOrienteering(d.points, d.cumulative, d.elevations, d.controls) : null;
+  ctx.fillText(orienteeringMode ? "オリエンテーリングの記録" :
+    skiMode ? "滑走の記録" :
     trailMode ? "トレイルランの記録" :
     runMode ? "坂道トレーニングの記録" :
     hikeMode ? "山の記録" : "峠とコーナーの記録", 60, 140);
   let badge = null;
-  if (trailMode) {
+  if (orienteeringMode) {
+    badge = orienteering.legs.length ?
+      orienteering.legs.length + "レッグ完走！" :
+      (orienteering.distanceM / 1000).toFixed(1) + "km完走！";
+  } else if (trailMode) {
     badge = "累積標高" + Math.round(runTrail.ascent) + "m制覇！";
   } else if (runMode) {
     badge = "累積" + Math.round(runTrail.ascent) + "mを駆け上がった！";
@@ -934,7 +1072,7 @@ function downloadShareCard() {
     ctx.stroke();
   }
   // 急カーブ・ヘアピンの場所にリングを付ける（地図表示と同じ色）。
-  for (const corner of hikeMode || skiMode || runMode || trailMode ? [] : d.corners) {
+  for (const corner of hikeMode || skiMode || runMode || trailMode || orienteeringMode ? [] : d.corners) {
     if (corner.category !== "sharp" && corner.category !== "hairpin") continue;
     let nearest = 0;
     let bestDistance = Infinity;
@@ -1018,7 +1156,17 @@ function downloadShareCard() {
     ctx.textAlign = "left";
   }
   const hairpins = d.corners.filter((c) => c.category === "hairpin").length;
-  const stats = trailMode ? [
+  const stats = orienteeringMode ? [
+    ["走った距離", (orienteering.distanceM / 1000).toFixed(1) + " km"],
+    ["直線距離の合計", orienteering.straightTotalM !== null ?
+      (orienteering.straightTotalM / 1000).toFixed(1) + " km" : "なし"],
+    ["迂回率", orienteering.overallDetour !== null ?
+      "×" + orienteering.overallDetour.toFixed(2) : "なし"],
+    ["累積登り", Math.round(orienteering.ascent) + " m"],
+    ["コントロール", orienteering.controlCount + " 個"],
+    ["平均ペース", orienteering.pace !== null ?
+      formatPaceJa(orienteering.pace) : "なし"],
+  ] : trailMode ? [
     ["距離", d.totalKm.toFixed(1) + " km"],
     ["累積標高", Math.round(runTrail.ascent) + " m"],
     ["累積下り", Math.round(runTrail.descent) + " m"],
@@ -1097,7 +1245,7 @@ async function handleFile(file) {
   errorEl.textContent = "";
   statusEl.textContent = "Reading " + file.name + " …";
   try {
-    const points = parseGpx(await file.text());
+    const { points, controls } = parseGpx(await file.text());
     const withEle = points.filter((p) => p.ele !== null).length;
     let source = "GPX elevation";
     if (withEle < points.length * 0.8) {
@@ -1116,7 +1264,7 @@ async function handleFile(file) {
       let last = points.find((p) => p.ele !== null).ele;
       points.forEach((p) => { if (p.ele === null) p.ele = last; else last = p.ele; });
     }
-    render(file.name, points, source);
+    render(file.name, points, source, controls);
     statusEl.textContent = "";
   } catch (error) {
     statusEl.textContent = "";
@@ -1124,7 +1272,8 @@ async function handleFile(file) {
   }
 }
 
-function render(name, points, source) {
+function render(name, points, source, controls) {
+  controls = controls || [];
   const cumulative = [0];
   const gradients = [];
   let ascent = 0, descent = 0;
@@ -1375,9 +1524,86 @@ function render(name, points, source) {
     stats.appendChild(trailSummary);
   }
 
-  lastRender = { name, points, source };
+  if (currentMode === "orienteering") {
+    const ori = analyzeOrienteering(points, cumulative, elevations, controls);
+    const oriHeading = document.createElement("h3");
+    oriHeading.textContent = "オリエンテーリングの記録（試算）";
+    stats.appendChild(oriHeading);
+    let text = "走った距離 " + (ori.distanceM / 1000).toFixed(2) +
+      " km · 累積登り " + Math.round(ori.ascent) + " m · 累積下り " +
+      Math.round(ori.descent) + " m";
+    if (ori.duration !== null) {
+      text += " · 所要時間 " + formatDurationJa(ori.duration);
+    }
+    if (ori.pace !== null) {
+      text += " · 平均ペース " + formatPaceJa(ori.pace);
+    }
+    if (!ori.legs.length) {
+      text += "。コントロール（GPXのウェイポイント）がないため、" +
+        "レッグ解析はしていません（全体集計のみ）。";
+    } else {
+      text += " · コントロール " + ori.controlCount + " 個 / " +
+        ori.legs.length + " レッグ · 直線距離の合計 " +
+        (ori.straightTotalM / 1000).toFixed(2) + " km";
+      if (ori.overallDetour !== null) {
+        text += " · 全体の迂回率 ×" + ori.overallDetour.toFixed(2);
+      }
+    }
+    const oriSummary = document.createElement("p");
+    oriSummary.textContent = text;
+    stats.appendChild(oriSummary);
+    if (ori.legs.length) {
+      const table = document.createElement("table");
+      const head = document.createElement("tr");
+      for (const label of ["レッグ", "直線 (m)", "走行 (m)", "迂回率",
+          "登り (m)", "時間", "ペース"]) {
+        const th = document.createElement("th");
+        th.textContent = label;
+        head.appendChild(th);
+      }
+      table.appendChild(head);
+      for (const leg of ori.legs) {
+        const row = document.createElement("tr");
+        const cells = [
+          leg.index + " " + leg.fromName + "→" + leg.toName,
+          Math.round(leg.straightM), Math.round(leg.runM),
+          leg.detour !== null ? "×" + leg.detour.toFixed(2) : "—",
+          Math.round(leg.ascent),
+          leg.duration !== null ? formatDurationJa(leg.duration) : "—",
+          leg.pace !== null ? formatPaceJa(leg.pace) : "—",
+        ];
+        for (const value of cells) {
+          const td = document.createElement("td");
+          td.textContent = value;
+          row.appendChild(td);
+        }
+        table.appendChild(row);
+      }
+      stats.appendChild(table);
+      let note = "";
+      if (ori.mostDetoured) {
+        note += "一番迂回したレッグ: レッグ" + ori.mostDetoured.index +
+          " " + ori.mostDetoured.fromName + "→" + ori.mostDetoured.toName +
+          "（迂回率 ×" + ori.mostDetoured.detour.toFixed(2) + "）";
+      }
+      if (ori.toughest) {
+        note += (note ? " · " : "") + "一番キツかったレッグ: レッグ" +
+          ori.toughest.index + " " + ori.toughest.fromName + "→" +
+          ori.toughest.toName + "（1 kmあたり登り" +
+          Math.round(ori.toughest.climbPerKm) + " m、目安）";
+      }
+      const oriNote = document.createElement("p");
+      oriNote.textContent = note +
+        "。注意: 公式の成績・ラップ解析ではない試算です。" +
+        "コントロールの通過点は軌跡上で最も近い点からの推定で、" +
+        "実際にパンチした時刻・地点とは限りません。";
+      stats.appendChild(oriNote);
+    }
+  }
+
+  lastRender = { name, points, source, controls };
   shareData = { name, totalKm, ascent, descent, cumulative, elevations,
-    gradients, climbs, corners, points };
+    gradients, climbs, corners, points, controls };
   document.getElementById("share").style.display = "block";
 }
 

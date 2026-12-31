@@ -11,6 +11,7 @@ import io
 import math
 import tempfile
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -18,8 +19,10 @@ import numpy as np
 import rasterio
 from rasterio.transform import from_bounds
 
+from wrgd.analysis.orienteering import analyze_orienteering
 from wrgd.io.dem_loader import DEMLoader
 from wrgd.io.geojson_writer import GeoJSONWriter
+from wrgd.models.orienteering import ControlPoint, OrienteeringSummary
 from wrgd.profile import ElevationProfile
 from wrgd.road.builder import RoadSegmentBuilder
 from wrgd.road.segment import RoadSegment
@@ -91,6 +94,32 @@ def write_demo_dem(path: Path) -> Path:
     return path
 
 
+def demo_orienteering_summary(segment: RoadSegment) -> OrienteeringSummary:
+    """デモ用の合成コントロール・時刻でオリエンテーリング集計を作る。
+
+    軌跡を6等分する位置にコントロール1〜5を置き、時刻は
+    6分/kmペースで進んだものとする（合成データ）。
+    """
+    count = len(segment.coordinates)
+    controls = [
+        ControlPoint(
+            name=str(number),
+            latitude=segment.coordinates[index][0],
+            longitude=segment.coordinates[index][1],
+        )
+        for number, index in enumerate(
+            (round(count * ratio / 6) for ratio in range(1, 6)), start=1
+        )
+    ]
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    elapsed_m = 0.0
+    times = [start]
+    for distance in segment.distances:
+        elapsed_m += distance
+        times.append(start + timedelta(seconds=elapsed_m * 0.36))
+    return analyze_orienteering(segment, controls=controls, times=times)
+
+
 def run_demo(
     output_dir: Path, card_path: Path | None = None, mode: str = "road"
 ) -> DemoResult:
@@ -121,7 +150,15 @@ def run_demo(
     )
     if card_path is None:
         card_path = output_dir / "share_card.svg"
-    write_share_card(segment, card_path, "デモの峠道（合成データ）", mode=mode)
+    write_share_card(
+        segment,
+        card_path,
+        "デモの峠道（合成データ）",
+        mode=mode,
+        orienteering=(
+            demo_orienteering_summary(segment) if mode == "orienteering" else None
+        ),
+    )
     return DemoResult(
         segment=segment,
         profile_path=profile_path,

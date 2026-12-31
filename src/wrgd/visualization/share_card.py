@@ -18,9 +18,11 @@ from xml.sax.saxutils import escape
 from wrgd.analysis.climbs import detect_climbs
 from wrgd.analysis.corners import analyze_corners
 from wrgd.analysis.hike import analyze_hike
+from wrgd.analysis.orienteering import analyze_orienteering, format_pace
 from wrgd.analysis.run import analyze_run, analyze_trail
 from wrgd.analysis.ski import analyze_ski
 from wrgd.models.corner import CornerSummary
+from wrgd.models.orienteering import OrienteeringSummary
 from wrgd.road.segment import RoadSegment
 
 CARD_WIDTH = 1200
@@ -303,7 +305,7 @@ def _bird_view(
     # 急カーブ・ヘアピンの場所にリングを付ける（ビューアの地図と同じ色）。
     for corner in (
         corners.corners
-        if mode not in ("hike", "ski", "snowboard", "run", "trail")
+        if mode not in ("hike", "ski", "snowboard", "run", "trail", "orienteering")
         else []
     ):
         if corner.category not in ("sharp", "hairpin"):
@@ -376,7 +378,12 @@ def _stat_box(x: float, label: str, value: str) -> str:
     )
 
 
-def build_share_card_svg(segment: RoadSegment, title: str, mode: str = "road") -> str:
+def build_share_card_svg(
+    segment: RoadSegment,
+    title: str,
+    mode: str = "road",
+    orienteering: OrienteeringSummary | None = None,
+) -> str:
     """解析結果のシェアカード（1200×630 SVG文字列）を生成する。
 
     Args:
@@ -384,7 +391,10 @@ def build_share_card_svg(segment: RoadSegment, title: str, mode: str = "road") -
         title: カードに載せるルート名（ファイル名など）。
         mode: "road"（峠とコーナー）、"hike"（山の記録）、
             "ski"/"snowboard"（滑走の記録）、"run"（坂道トレーニング）、
-            "trail"（トレイルラン）。
+            "trail"（トレイルラン）、"orienteering"（オリエンテーリング）。
+        orienteering: オリエンテーリングの集計（コントロール・時刻つき）。
+            mode が "orienteering" で渡されなければ全体集計のみで作る。
+            カードには地名・座標・地図は入れない（場所を伏せる）。
 
     Returns:
         SVG文字列。鳥瞰図（標高で持ち上げた勾配色のリボン、地面への
@@ -402,8 +412,42 @@ def build_share_card_svg(segment: RoadSegment, title: str, mode: str = "road") -
     ski = analyze_ski(segment) if mode in ("ski", "snowboard") else None
     run = analyze_run(segment) if mode == "run" else None
     trail = analyze_trail(segment) if mode == "trail" else None
+    if mode == "orienteering" and orienteering is None:
+        orienteering = analyze_orienteering(segment)
     badge: str | None
-    if ski is not None:
+    if orienteering is not None:
+        badge = (
+            f"{len(orienteering.legs)}レッグ完走！"
+            if orienteering.legs
+            else f"{orienteering.distance_m / 1000:.1f}km完走！"
+        )
+        detour = (
+            f"×{orienteering.overall_detour_ratio:.2f}"
+            if orienteering.overall_detour_ratio is not None
+            else "なし"
+        )
+        pace = (
+            format_pace(orienteering.pace_s_per_km)
+            if orienteering.pace_s_per_km is not None
+            else "なし"
+        )
+        stats = [
+            ("走った距離", f"{orienteering.distance_m / 1000:.1f} km"),
+            (
+                "直線距離の合計",
+                (
+                    f"{orienteering.straight_distance_m / 1000:.1f} km"
+                    if orienteering.straight_distance_m is not None
+                    else "なし"
+                ),
+            ),
+            ("迂回率", detour),
+            ("累積登り", f"{orienteering.ascent_m:.0f} m"),
+            ("コントロール", f"{orienteering.control_count} 個"),
+            ("平均ペース", pace),
+        ]
+        subtitle = "オリエンテーリングの記録"
+    elif ski is not None:
         badge = (
             f"最大斜度{ski.steepest_slope.average_angle_deg:.0f}度を滑走！"
             if ski.steepest_slope is not None
@@ -540,9 +584,16 @@ WRGD</text>
 
 
 def write_share_card(
-    segment: RoadSegment, path: Path, title: str, mode: str = "road"
+    segment: RoadSegment,
+    path: Path,
+    title: str,
+    mode: str = "road",
+    orienteering: OrienteeringSummary | None = None,
 ) -> Path:
     """シェアカードSVGをファイルに書き出す。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(build_share_card_svg(segment, title, mode=mode), encoding="utf-8")
+    path.write_text(
+        build_share_card_svg(segment, title, mode=mode, orienteering=orienteering),
+        encoding="utf-8",
+    )
     return path
