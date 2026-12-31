@@ -71,6 +71,16 @@ from wrgd.network import (
     summarize_road_network,
 )
 from wrgd.profile import ElevationProfile
+from wrgd.recap import (
+    FUJI_HEIGHT_M,
+    TOKYO_TOWER_HEIGHT_M,
+    build_recap,
+    city_distance_label,
+    load_activity,
+)
+from wrgd.recap import (
+    PRIVACY_NOTE as RECAP_PRIVACY_NOTE,
+)
 from wrgd.road.builder import RoadSegmentBuilder
 from wrgd.road.segment import RoadSegment
 from wrgd.route_check import (
@@ -707,6 +717,89 @@ def run_timeline(args: argparse.Namespace) -> None:
         print(f"Error: {error}")
 
 
+def run_recap(args: argparse.Namespace) -> None:
+    """複数GPX＋タイムライン履歴をまとめて年間ふりかえりを集計する。"""
+    paths = [Path(name) for name in args.files]
+    missing = [path for path in paths if not path.exists()]
+    if missing:
+        for path in missing:
+            print(f"Error: file not found: {path}")
+        return
+    try:
+        activities = [load_activity(path) for path in paths]
+        elevation_fn = None
+        if args.dem:
+            if args.dem == "gsi":
+                print(
+                    "注意: 標高タイル取得のため、経路の座標範囲が"
+                    "国土地理院のサーバーへ送られます。"
+                )
+                gsi_loader = GSIDEMLoader(args.dem_cache)
+                coordinates = [
+                    (point.latitude, point.longitude)
+                    for activity in activities
+                    for segment in activity.segments
+                    for point in segment
+                    if point.elevation_m is None
+                ]
+                if coordinates:
+                    gsi_loader.prepare(coordinates)
+                print(f"標高データ  : {gsi_loader.source_label}")
+                print(f"出典        : {GSI_ATTRIBUTION}")
+                elevation_fn = gsi_loader.get_elevation
+            else:
+                file_loader = DEMLoader(Path(args.dem))
+                file_loader.load()
+                elevation_fn = file_loader.get_elevation
+        recap = build_recap(activities, year=args.year, elevation_fn=elevation_fn)
+        title = f"{args.year}年のふりかえり" if args.year else "活動のふりかえり"
+        print(title)
+        print(f"ファイル    : {recap.file_count} 件（GPX {recap.gpx_file_count} 件）")
+        print(f"活動日数    : {recap.active_days} 日")
+        distance_km = recap.distance_m / 1000.0
+        city = city_distance_label(distance_km)
+        print(f"総距離      : {distance_km:.1f} km" + (f"（{city}）" if city else ""))
+        if recap.has_elevation:
+            print(f"累積登り    : {recap.ascent_m:.0f} m（推定）")
+            print(
+                f"  富士山 {recap.ascent_m / FUJI_HEIGHT_M:.1f} 個分 / "
+                f"東京タワー {recap.ascent_m / TOKYO_TOWER_HEIGHT_M:.1f} 個分"
+            )
+            print(f"累積下り    : {recap.descent_m:.0f} m（推定）")
+            if recap.highest_m is not None:
+                print(f"最高到達点  : {recap.highest_m:.0f} m")
+            if recap.steepest_gradient_percent is not None:
+                print(
+                    "一番キツい坂: "
+                    f"約300m平均 {recap.steepest_gradient_percent:.1f}%（推定）"
+                )
+        else:
+            print("累積登り    : 標高データがありません（--dem 指定で推定できます）")
+        if recap.gpx_file_count:
+            print(
+                f"コーナー    : {recap.corner_count} 個"
+                f"（うちヘアピン {recap.hairpin_count} 個、GPX分・推定）"
+            )
+        if recap.titles:
+            print(f"称号（目安）: {' / '.join(recap.titles)}")
+        if recap.months:
+            print("月別内訳    :")
+            for month in recap.months:
+                print(
+                    f"  {month.month:2d}月: {month.distance_m / 1000:.1f} km / "
+                    f"登り {month.ascent_m:.0f} m / {month.active_days} 日"
+                )
+        if recap.timeless_points:
+            print(
+                f"注意: 時刻の無い点 {recap.timeless_points} 点は"
+                "年の絞り込みで除外しました。"
+            )
+        print("換算・称号は楽しむための目安で、公式の格付けではありません。")
+        print(f"プライバシー: {RECAP_PRIVACY_NOTE}")
+    except (ValueError, RuntimeError, rasterio.errors.RasterioIOError) as error:
+        print(f"Error: {error}")
+
+
 def run_demo_command(args: argparse.Namespace) -> None:
     """合成データによるゼロセットアップデモを実行する。"""
     result = run_demo(Path(args.output_dir), card_path=args.share_card, mode=args.mode)
@@ -1163,6 +1256,35 @@ def main() -> None:
         help="Cache directory for GSI tiles (default: ~/.cache/wrgd/dem)",
     )
 
+    recap_parser = subparsers.add_parser(
+        "recap",
+        help="複数GPX＋タイムライン履歴の年間ふりかえりを集計する",
+    )
+    recap_parser.add_argument(
+        "files",
+        nargs="+",
+        help="GPXファイルとタイムライン履歴JSON（複数指定可）",
+    )
+    recap_parser.add_argument(
+        "--year",
+        type=int,
+        help="集計する年（例: 2026。省略で全期間）",
+    )
+    recap_parser.add_argument(
+        "--dem",
+        help=(
+            "標高の無い点への補完用DEM（'gsi' または .tif）。指定した時"
+            "だけ標高を取得します。'gsi' では座標範囲が国土地理院へ"
+            "送られます"
+        ),
+    )
+    recap_parser.add_argument(
+        "--dem-cache",
+        type=Path,
+        default=Path.home() / ".cache" / "wrgd" / "dem",
+        help="Cache directory for GSI tiles (default: ~/.cache/wrgd/dem)",
+    )
+
     ekiden_parser = subparsers.add_parser(
         "ekiden",
         help="駅伝コース下調べと山登り5区シミュレーター",
@@ -1235,6 +1357,10 @@ def main() -> None:
 
     if args.command == "ekiden":
         run_ekiden(args)
+        return
+
+    if args.command == "recap":
+        run_recap(args)
         return
 
     if args.topology_json and not args.network:

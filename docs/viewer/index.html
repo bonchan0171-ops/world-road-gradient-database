@@ -129,6 +129,20 @@ OpenStreetMapのサーバーへリクエストされます。
 location-history.json、旧Takeoutの Records.json /
 Semantic Location History。</small>
 </div>
+<div id="recap" style="margin:16px 0">
+<strong>年間ふりかえり</strong>
+（複数のGPX＋タイムライン履歴をまとめて1年分を集計）:<br/>
+<input id="recap-files" type="file" accept=".gpx,.json,application/json" multiple/>
+<label>年 <input id="recap-year" type="number" min="2000" max="2100" size="6"/></label>
+<button id="recap-apply" type="button">集計する</button>
+<button id="recap-card" type="button" style="display:none">場所を伏せたふりかえりカード（PNG）</button>
+<div id="recap-result"></div>
+<small>プライバシー: ファイルの処理はこのブラウザの中だけで完結し、
+位置データは外部へ送信しません（標高取得も行いません。累積登りは
+GPXに記録された標高から計算します）。ふりかえりカードにも
+地名・座標・地図は入れません。換算（富士山・東京タワー・都市間距離）
+と称号は楽しむための目安で、公式の格付けではありません。</small>
+</div>
 <div id="drop">Drop a .gpx file here, or click to choose one</div>
 <input type="file" id="file" accept=".gpx" hidden/>
 <p id="status"></p>
@@ -2519,6 +2533,249 @@ timelineCardButton.addEventListener("click", () => {
   ctx.fillText("WRGD（場所は伏せています）", 80, 570);
   const link = document.createElement("a");
   link.download = "wrgd-timeline-card.png";
+  link.href = canvas.toDataURL("image/png");
+  link.click();
+});
+
+// ---- 年間ふりかえり（ブラウザ内だけで処理） ----
+// Python版 wrgd.recap と同じ集計・しきい値。位置データは外部へ送らない。
+const recapFilesInput = document.getElementById("recap-files");
+const recapYearInput = document.getElementById("recap-year");
+const recapApplyButton = document.getElementById("recap-apply");
+const recapCardButton = document.getElementById("recap-card");
+const recapResult = document.getElementById("recap-result");
+let recapActivities = null;
+let recapSummary = null;
+recapYearInput.value = new Date().getFullYear();
+
+function parseGpxActivity(text) {
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  const segments = [];
+  for (const seg of doc.getElementsByTagName("*")) {
+    if (seg.localName !== "trkseg" && seg.localName !== "rte") continue;
+    const points = [];
+    for (const el of seg.children) {
+      if (el.localName !== "trkpt" && el.localName !== "rtept") continue;
+      const lat = parseFloat(el.getAttribute("lat"));
+      const lon = parseFloat(el.getAttribute("lon"));
+      if (!validTimelinePoint(lat, lon)) continue;
+      let ele = null, time = null;
+      for (const child of el.children) {
+        if (child.localName === "ele") ele = parseFloat(child.textContent);
+        if (child.localName === "time") time = parseTimelineTime(child.textContent);
+      }
+      points.push({ lat, lon, ele: Number.isFinite(ele) ? ele : null, time });
+    }
+    if (points.length) segments.push(points);
+  }
+  if (!segments.length) throw new Error("GPXに経路点が見つかりませんでした。");
+  return { kind: "gpx", segments };
+}
+function cumulativeAscentDescent(elevations) {
+  let ascent = 0, descent = 0;
+  if (!elevations.length) return [0, 0];
+  let reference = elevations[0];
+  for (const ele of elevations.slice(1)) {
+    const diff = ele - reference;
+    if (diff >= 3) { ascent += diff; reference = ele; }
+    else if (diff <= -3) { descent += -diff; reference = ele; }
+  }
+  return [ascent, descent];
+}
+const RECAP_CITY_LADDER = [
+  [30, "東京〜横浜"], [100, "東京〜宇都宮"], [180, "東京〜静岡"],
+  [250, "東京〜浜松"], [350, "東京〜名古屋"], [500, "東京〜大阪"],
+  [700, "東京〜青森"], [800, "東京〜広島"], [1100, "東京〜福岡"],
+];
+function recapTitles(ascent, distanceKm, hairpins) {
+  const pick = (value, table) => {
+    for (const [threshold, title] of table) if (value >= threshold) return title;
+    return null;
+  };
+  return [
+    pick(ascent, [[3776 * 20, "富士山20個分の登り人"],
+      [3776 * 10, "富士山10個分の登り人"], [3776 * 5, "富士山5個分の登り人"],
+      [3776, "富士山1個分の登り人"], [1000, "登りはじめの1,000m"]]),
+    pick(distanceKm, [[5000, "地球一周の8分の1ランナー"],
+      [2000, "2,000kmの旅人"], [1000, "1,000kmの旅人"],
+      [500, "500kmの旅人"], [100, "100kmの旅人"]]),
+    pick(hairpins, [[500, "ヘアピンマスター"], [200, "ヘアピン職人"],
+      [100, "ヘアピン好き"], [30, "コーナー好き"]]),
+  ].filter(Boolean);
+}
+function buildRecap(activities, year) {
+  let distance = 0, ascent = 0, descent = 0, highest = null, steepest = null;
+  let corners = 0, hairpins = 0, timeless = 0, gpxFiles = 0;
+  const days = new Set();
+  const months = {};
+  for (const activity of activities) {
+    if (activity.kind === "gpx") gpxFiles++;
+    for (const rawSegment of activity.segments) {
+      const segment = rawSegment.filter((point) => {
+        if (!year) return true;
+        if (!point.time) { timeless++; return false; }
+        return point.time.getFullYear() === year;
+      });
+      if (!segment.length) continue;
+      const cumulative = [0];
+      for (let i = 1; i < segment.length; i++) {
+        const step = haversine(segment[i - 1], segment[i]);
+        const counted = step <= 100000 ? step : 0;
+        distance += counted;
+        cumulative.push(cumulative[i - 1] + counted);
+        const time = segment[i].time;
+        if (time) {
+          const month = time.getMonth() + 1;
+          months[month] = months[month] || { distance: 0, ascent: 0, days: new Set() };
+          months[month].distance += counted;
+        }
+      }
+      const elevations = segment.filter((p) => p.ele !== null && p.ele !== undefined)
+        .map((p) => p.ele);
+      const [segAscent, segDescent] = cumulativeAscentDescent(elevations);
+      ascent += segAscent; descent += segDescent;
+      for (const point of segment) {
+        if (point.ele !== null && point.ele !== undefined &&
+            (highest === null || point.ele > highest)) highest = point.ele;
+        if (point.time) {
+          days.add(point.time.toDateString());
+          const month = point.time.getMonth() + 1;
+          months[month] = months[month] || { distance: 0, ascent: 0, days: new Set() };
+          months[month].days.add(point.time.toDateString());
+        }
+      }
+      // 一番キツい坂: 約300m窓の平均勾配（標高のある点だけ）。
+      const elePoints = segment.filter((p) => p.ele !== null && p.ele !== undefined);
+      if (elePoints.length >= 2) {
+        const eleCumulative = [0];
+        for (let i = 1; i < elePoints.length; i++) {
+          eleCumulative.push(eleCumulative[i - 1] +
+            Math.min(haversine(elePoints[i - 1], elePoints[i]), 100000));
+        }
+        let end = 0;
+        for (let start = 0; start < elePoints.length; start++) {
+          end = Math.max(end, start);
+          while (end + 1 < elePoints.length &&
+              eleCumulative[end + 1] - eleCumulative[start] <= 300) end++;
+          const window = eleCumulative[end] - eleCumulative[start];
+          if (window < 200) continue;
+          const gradient = (elePoints[end].ele - elePoints[start].ele) / window * 100;
+          if (steepest === null || gradient > steepest) steepest = gradient;
+        }
+      }
+      if (activity.kind === "gpx" && segment.length >= 3) {
+        const found = detectCorners(segment, cumulative);
+        corners += found.length;
+        hairpins += found.filter((c) => c.category === "hairpin").length;
+      }
+      const monthElevations = {};
+      for (const point of segment) {
+        if (point.time && point.ele !== null && point.ele !== undefined) {
+          const month = point.time.getMonth() + 1;
+          (monthElevations[month] = monthElevations[month] || []).push(point.ele);
+        }
+      }
+      for (const [month, eles] of Object.entries(monthElevations)) {
+        months[month].ascent += cumulativeAscentDescent(eles)[0];
+      }
+    }
+  }
+  let city = null;
+  for (const [threshold, name] of RECAP_CITY_LADDER) {
+    if (distance / 1000 >= threshold) city = name + "くらい";
+  }
+  return { year, fileCount: activities.length, gpxFiles, activeDays: days.size,
+    distance, ascent, descent, highest, steepest, corners, hairpins, months,
+    city, timeless, titles: recapTitles(ascent, distance / 1000, hairpins) };
+}
+function renderRecap() {
+  if (!recapActivities) return;
+  const year = parseInt(recapYearInput.value, 10) || null;
+  recapSummary = buildRecap(recapActivities, year);
+  const s = recapSummary;
+  const lines = [
+    (year ? year + "年のふりかえり" : "活動のふりかえり") +
+      " / ファイル " + s.fileCount + "件（GPX " + s.gpxFiles + "件）",
+    "活動日数 " + s.activeDays + "日 / 総距離 " + (s.distance / 1000).toFixed(1) +
+      "km" + (s.city ? "（" + s.city + "）" : ""),
+  ];
+  if (s.highest !== null) {
+    lines.push("累積登り " + Math.round(s.ascent) + "m（富士山 " +
+      (s.ascent / 3776).toFixed(1) + "個分 / 東京タワー " +
+      (s.ascent / 333).toFixed(1) + "個分）/ 累積下り " + Math.round(s.descent) +
+      "m / 最高到達点 " + Math.round(s.highest) + "m");
+    if (s.steepest !== null) {
+      lines.push("一番キツい坂 約300m平均 " + s.steepest.toFixed(1) + "%（推定）");
+    }
+  } else {
+    lines.push("累積登り: 標高データがありません（GPXの標高から計算します）");
+  }
+  if (s.gpxFiles) {
+    lines.push("コーナー " + s.corners + "個（うちヘアピン " + s.hairpins +
+      "個、GPX分・推定）");
+  }
+  if (s.titles.length) lines.push("称号（目安）: " + s.titles.join(" / "));
+  const monthLines = Object.keys(s.months).sort((a, b) => a - b).map((month) => {
+    const m = s.months[month];
+    return month + "月 " + (m.distance / 1000).toFixed(1) + "km・登り " +
+      Math.round(m.ascent) + "m・" + m.days.size + "日";
+  });
+  if (monthLines.length) lines.push("月別: " + monthLines.join(" / "));
+  if (s.timeless) {
+    lines.push("注意: 時刻の無い点 " + s.timeless + "点は年の絞り込みで除外しました。");
+  }
+  recapResult.textContent = lines.join("\n");
+  recapResult.style.whiteSpace = "pre-line";
+  recapCardButton.style.display = "";
+}
+recapFilesInput.addEventListener("change", async () => {
+  const files = [...recapFilesInput.files];
+  if (!files.length) return;
+  recapResult.textContent = "読み込み中…（ブラウザ内だけで処理します）";
+  try {
+    recapActivities = [];
+    for (const file of files) {
+      const text = await file.text();
+      if (/\.gpx$/i.test(file.name)) {
+        recapActivities.push(parseGpxActivity(text));
+      } else {
+        const data = parseTimelinePayload(JSON.parse(text));
+        recapActivities.push({ kind: "timeline", segments: data.segments });
+      }
+    }
+    renderRecap();
+  } catch (error) {
+    recapResult.textContent = String(error.message || error);
+  }
+});
+recapApplyButton.addEventListener("click", renderRecap);
+recapCardButton.addEventListener("click", () => {
+  if (!recapSummary) return;
+  // 場所が特定できないよう、地名・座標・地図は入れず集計だけを描く。
+  const s = recapSummary;
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200; canvas.height = 630;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#10222e"; ctx.fillRect(0, 0, 1200, 630);
+  ctx.fillStyle = "#ffffff"; ctx.font = "bold 64px sans-serif";
+  ctx.fillText(s.year ? s.year + "年のふりかえり" : "活動のふりかえり", 80, 130);
+  ctx.font = "46px sans-serif";
+  const lines = [
+    "活動日数 " + s.activeDays + " 日",
+    "総距離 " + (s.distance / 1000).toFixed(1) + " km" +
+      (s.city ? "（" + s.city + "）" : ""),
+  ];
+  if (s.highest !== null) {
+    lines.push("累積登り " + Math.round(s.ascent) + " m（富士山 " +
+      (s.ascent / 3776).toFixed(1) + " 個分）");
+  }
+  if (s.gpxFiles) lines.push("ヘアピン " + s.hairpins + " 個");
+  if (s.titles.length) lines.push(s.titles[0]);
+  lines.forEach((line, i) => ctx.fillText(line, 80, 240 + i * 80));
+  ctx.font = "32px sans-serif"; ctx.fillStyle = "#9fb3c8";
+  ctx.fillText("WRGD（場所は伏せています）", 80, 570);
+  const link = document.createElement("a");
+  link.download = "wrgd-recap-card.png";
   link.href = canvas.toDataURL("image/png");
   link.click();
 });

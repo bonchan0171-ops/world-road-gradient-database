@@ -7,6 +7,26 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.18.0 - 2026-12-31
+
+### Added
+
+- Yearly recap （年間ふりかえり）: `wrgd recap <files...> [--year 2026]`
+  and a matching browser-viewer section aggregate multiple GPX files
+  and Google Maps Timeline JSON files into one year — active days,
+  total distance (with a Tokyo-to-city distance comparison), cumulative
+  ascent/descent (converted to Mt. Fuji / Tokyo Tower counts), highest
+  point reached, steepest hill (about 300 m average), corner and
+  hairpin totals (GPX only), a month-by-month breakdown, and playful
+  titles. The presentation idea follows year-end activity recaps; no
+  text, images, or design were reproduced, and conversions/titles are
+  rough guides, not official ratings. Files are processed locally only
+  and totals contain no coordinates or place names; the viewer's recap
+  card PNG likewise shows totals only. Elevation is taken from GPX
+  records, and fetched only when the CLI is explicitly given `--dem`.
+  Dates are attributed in Japan time. In Python: `wrgd.recap`
+  (`build_recap` / `load_activity`).
+
 ## v1.17.0 - 2026-12-31
 
 ### Changed
