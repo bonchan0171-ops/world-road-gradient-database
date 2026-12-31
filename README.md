@@ -106,6 +106,11 @@ WRGD currently supports:
 - Google Maps Timeline import (`wrgd timeline`): past routes as a
   heatmap-style overlay, period filtering, totals without place
   names or coordinates; processed locally only
+- Yearly recap （年間ふりかえり, `wrgd recap`): aggregate a year of
+  GPX files and Timeline history into active days, total distance
+  (Tokyo-to-city comparison), cumulative ascent (Mt. Fuji / Tokyo
+  Tower counts), highest point, steepest hill, corner/hairpin totals,
+  monthly breakdown, and playful titles; processed locally only
 - Ekiden course preview (`wrgd ekiden`): section-by-section hills and
   Tour-de-France-style category guide for 箱根駅伝、ニューイヤー駅伝、
   出雲駅伝、全日本大学駅伝、全国高校駅伝（男子・女子）, plus a
@@ -343,6 +348,26 @@ sends coordinates to the GSI tile server only when you explicitly add
 wrgd timeline Timeline.json
 wrgd timeline Timeline.json --from 2026-01-01 --to 2026-06-30
 wrgd timeline Timeline.json --dem gsi   # adds ascent/descent estimates
+```
+
+Year-end? Look back on a whole year of activity （年間ふりかえり）:
+give the browser viewer or the CLI several GPX files and/or a Google
+Maps Timeline history file, and WRGD aggregates one year — active
+days, total distance (with a "about Tokyo to Nagoya" style comparison),
+cumulative ascent/descent (converted to Mt. Fuji and Tokyo Tower
+counts), the highest point you reached, your steepest hill (average
+over about 300 m), corner and hairpin totals (GPX only), a
+month-by-month breakdown, and playful titles. Conversions and titles
+are rough guides for fun, not official ratings. **Privacy: files are
+processed locally only** — in the browser nothing is uploaded and no
+elevation lookup is made (ascent comes from elevations recorded in
+GPX), and the downloadable recap card contains totals only, with no
+place names, coordinates, or map. The CLI fetches elevation only when
+you explicitly add `--dem`. Dates are attributed in Japan time.
+
+```bash
+wrgd recap ride1.gpx ride2.gpx Timeline.json --year 2026
+wrgd recap *.gpx --year 2026 --dem gsi   # fills missing elevations
 ```
 
 Ekiden season? Preview each section's hills （駅伝コース下調べ）:
