@@ -12,6 +12,17 @@ from wrgd.analysis.climbs import detect_climbs
 from wrgd.analysis.corners import analyze_corners
 from wrgd.analysis.difficulty import calculate_difficulty
 from wrgd.analysis.hike import analyze_hike, format_course_time
+from wrgd.analysis.orienteering import (
+    DISCLAIMER as ORIENTEERING_DISCLAIMER,
+)
+from wrgd.analysis.orienteering import (
+    analyze_orienteering,
+    format_duration,
+    load_gpx_orienteering_inputs,
+)
+from wrgd.analysis.orienteering import (
+    format_pace as format_orienteering_pace,
+)
 from wrgd.analysis.run import SLOPE_BANDS as RUN_SLOPE_BANDS
 from wrgd.analysis.run import analyze_run, analyze_trail
 from wrgd.analysis.score import calculate_score
@@ -22,7 +33,7 @@ from wrgd.app import (
     print_report,
     to_builder_coordinates,
 )
-from wrgd.demo import run_demo
+from wrgd.demo import demo_orienteering_summary, run_demo
 from wrgd.depression import build_depression_grid, plan_grid
 from wrgd.ekiden import (
     ATTRIBUTION as EKIDEN_ATTRIBUTION,
@@ -65,6 +76,7 @@ from wrgd.io.gpkg_writer import GeoPackageWriter
 from wrgd.io.gsi_dem import ATTRIBUTION as GSI_ATTRIBUTION
 from wrgd.io.gsi_dem import DEPRESSION_LEVELS, GSIDEMLoader
 from wrgd.io.json_writer import write_json
+from wrgd.models.orienteering import OrienteeringSummary
 from wrgd.network import (
     OSMReader,
     analyze_network_topology,
@@ -338,6 +350,67 @@ def print_trail(road_segment: RoadSegment) -> None:
             f"{descent.distance_m:.0f} mの間、"
             f"平均{abs(descent.average_gradient_pct):.1f} %の下り"
         )
+
+
+def print_orienteering(summary: OrienteeringSummary) -> None:
+    """オリエンテーリングの振り返りを表示する（試算）。"""
+    print()
+    print("オリエンテーリングの記録（試算）:")
+    line = (
+        f"  走った距離 {summary.distance_m / 1000:.2f} km / "
+        f"累積登り {summary.ascent_m:.0f} m / "
+        f"累積下り {summary.descent_m:.0f} m"
+    )
+    if summary.duration_s is not None:
+        line += f" / 所要時間 {format_duration(summary.duration_s)}"
+    if summary.pace_s_per_km is not None:
+        line += f" / 平均ペース {format_orienteering_pace(summary.pace_s_per_km)}"
+    print(line)
+    if not summary.legs:
+        print(
+            "  コントロール（GPXのウェイポイント）がないため、"
+            "レッグ解析はしていません（全体集計のみ）。"
+        )
+    else:
+        print(
+            f"  コントロール {summary.control_count} 個 / "
+            f"{len(summary.legs)} レッグ / "
+            f"直線距離の合計 {summary.straight_distance_m / 1000:.2f} km"
+            + (
+                f" / 全体の迂回率 ×{summary.overall_detour_ratio:.2f}"
+                if summary.overall_detour_ratio is not None
+                else ""
+            )
+        )
+        for leg in summary.legs:
+            leg_line = (
+                f"  レッグ{leg.index} {leg.from_name}→{leg.to_name}: "
+                f"直線 {leg.straight_distance_m:.0f} m / "
+                f"走行 {leg.run_distance_m:.0f} m"
+            )
+            if leg.detour_ratio is not None:
+                leg_line += f" / 迂回率 ×{leg.detour_ratio:.2f}"
+            leg_line += f" / 登り {leg.ascent_m:.0f} m"
+            if leg.duration_s is not None:
+                leg_line += f" / {format_duration(leg.duration_s)}"
+            if leg.pace_s_per_km is not None:
+                leg_line += f" / {format_orienteering_pace(leg.pace_s_per_km)}"
+            print(leg_line)
+        if summary.most_detoured_leg is not None:
+            leg = summary.most_detoured_leg
+            print(
+                f"  一番迂回したレッグ: レッグ{leg.index} "
+                f"{leg.from_name}→{leg.to_name}"
+                f"（迂回率 ×{leg.detour_ratio:.2f}）"
+            )
+        if summary.toughest_leg is not None:
+            leg = summary.toughest_leg
+            print(
+                f"  一番キツかったレッグ: レッグ{leg.index} "
+                f"{leg.from_name}→{leg.to_name}"
+                f"（1 kmあたり登り{leg.climb_per_km:.0f} m、目安）"
+            )
+    print(f"  注意: {ORIENTEERING_DISCLAIMER}")
 
 
 def run_gelande(args: argparse.Namespace) -> None:
@@ -823,6 +896,8 @@ def run_demo_command(args: argparse.Namespace) -> None:
         print_run(result.segment)
     elif args.mode == "trail":
         print_trail(result.segment)
+    elif args.mode == "orienteering":
+        print_orienteering(demo_orienteering_summary(result.segment))
     else:
         print_climbs(result.segment)
         print_corners(result.segment)
@@ -1143,14 +1218,16 @@ def main() -> None:
 
     analyze.add_argument(
         "--mode",
-        choices=["road", "hike", "ski", "snowboard", "run", "trail"],
+        choices=["road", "hike", "ski", "snowboard", "run", "trail", "orienteering"],
         default="road",
         help=(
             "'hike' for a hiker's mountain record (summit check, steep "
             "sections, course-time estimate), 'ski'/'snowboard' for a run "
             "record (run count, steepest slope in degrees), 'run' for a "
             "runner's hill-training record, 'trail' for a trail-running "
-            "record (cumulative ascent and effort km); default "
+            "record (cumulative ascent and effort km), 'orienteering' "
+            "for a leg-by-leg review (GPX waypoints as controls, detour "
+            "ratio per leg); default "
             "'road' (climbs and corners)"
         ),
     )
@@ -1313,7 +1390,7 @@ def main() -> None:
     )
     demo_parser.add_argument(
         "--mode",
-        choices=["road", "hike", "ski", "snowboard", "run", "trail"],
+        choices=["road", "hike", "ski", "snowboard", "run", "trail", "orienteering"],
         default="road",
         help=(
             "'hike' for a mountain record, 'ski'/'snowboard' for a run "
@@ -1373,7 +1450,10 @@ def main() -> None:
         print("Error: Network Route filters cannot be used with --route.")
         return
 
-    if args.mode in ("hike", "ski", "snowboard", "run", "trail") and args.network:
+    if (
+        args.mode in ("hike", "ski", "snowboard", "run", "trail", "orienteering")
+        and args.network
+    ):
         print(f"Error: --mode {args.mode} is only available with --route.")
         return
 
@@ -1435,6 +1515,16 @@ def main() -> None:
             dem_loader = file_loader
 
         road_segment = RoadSegmentBuilder(dem_loader).build(builder_coordinates)
+        orienteering_summary = None
+        if args.mode == "orienteering":
+            controls, times = (
+                load_gpx_orienteering_inputs(route_file)
+                if route_file.suffix.lower() == ".gpx"
+                else ([], [])
+            )
+            orienteering_summary = analyze_orienteering(
+                road_segment, controls=controls, times=times
+            )
         statistics = road_segment.statistics()
         difficulty = calculate_difficulty(statistics)
         score = calculate_score(statistics)
@@ -1493,12 +1583,19 @@ def main() -> None:
             print_run(road_segment)
         elif args.mode == "trail":
             print_trail(road_segment)
+        elif args.mode == "orienteering":
+            assert orienteering_summary is not None
+            print_orienteering(orienteering_summary)
         else:
             print_climbs(road_segment)
             print_corners(road_segment)
         if args.share_card:
             write_share_card(
-                road_segment, args.share_card, route_file.stem, mode=args.mode
+                road_segment,
+                args.share_card,
+                route_file.stem,
+                mode=args.mode,
+                orienteering=orienteering_summary,
             )
             print(f"Share card (SVG)  : {args.share_card}")
     except (ValueError, RuntimeError, rasterio.errors.RasterioIOError) as error:

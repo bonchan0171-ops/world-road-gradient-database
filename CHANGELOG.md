@@ -7,6 +7,31 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.19.0 - 2026-12-31
+
+### Added
+
+- Orienteering mode （オリエンテーリング向け, `--mode orienteering`
+  for `analyze` and `demo`, plus a matching browser-viewer mode):
+  a leg-by-leg review of a GPX track. Waypoints (`wpt`) are treated
+  as controls and the track is split into legs (start → each control
+  → finish; a waypoint near the track start/end becomes the
+  start/finish name), each with straight-line distance, run distance,
+  detour ratio (run ÷ straight), ascent/descent, and time/pace when
+  the GPX has timestamps, plus the most-detoured leg and the
+  toughest leg (most ascent per km, a rough guide). Without
+  waypoints, only the totals are reported (distance, cumulative
+  ascent/descent, duration, average pace). Passing points are
+  estimated as the nearest track point in order and may differ from
+  the actual punch; this is an estimate, not official results or lap
+  analysis. The share card becomes a leg review ("◯レッグ完走！"
+  badge, detour ratio, control count, average pace) with no place
+  names, coordinates, or map. The presentation idea follows the
+  post-race review of Handrail, an orienteering event-support tool
+  (https://handrail.irohaori.work/); no text, images, design, or
+  code were reproduced. In Python: `wrgd.analysis.analyze_orienteering`
+  (with `load_gpx_orienteering_inputs` for GPX waypoints/times).
+
 ## v1.18.0 - 2026-12-31
 
 ### Added
