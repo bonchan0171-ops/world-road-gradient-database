@@ -171,3 +171,22 @@ def test_marker_label_merged_when_goal_is_highest() -> None:
     svg = build_terrain_card_svg(segment, "登り峠", demo_elevation)
     assert "ゴール・一番高い所 600 m" in svg
     assert svg.count('class="marker-label"') == 2
+
+
+def test_marker_labels_close_to_points_without_text_overlap() -> None:
+    """ラベルは点のすぐ脇に置き、文字同士は重ならない。"""
+    from wrgd.visualization.terrain_card import _label_positions, _text_width
+
+    markers = [(0, "スタート", "#2ca02c"), (1, "ゴール", "#d62728")]
+    points = [(400.0, 300.0), (430.0, 300.0)]
+    positions = _label_positions(markers, points)
+    # 1つ目は点のすぐ右上（x+10, y-6）。
+    assert positions[0] == (410.0, 294.0)
+    # 2つ目は文字同士が重ならない位置に逃がす。
+    boxes = [
+        (x, y - 21, x + _text_width(label, 21.0), y + 6)
+        for (_, label, _), (x, y) in zip(markers, positions)
+    ]
+    overlap_x = min(boxes[0][2], boxes[1][2]) - max(boxes[0][0], boxes[1][0])
+    overlap_y = min(boxes[0][3], boxes[1][3]) - max(boxes[0][1], boxes[1][1])
+    assert overlap_x <= 0 or overlap_y <= 0
