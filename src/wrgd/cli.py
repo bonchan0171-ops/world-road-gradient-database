@@ -128,6 +128,7 @@ from wrgd.timeline import (
 )
 from wrgd.visualization.leaflet import export_leaflet_map
 from wrgd.visualization.share_card import write_share_card
+from wrgd.visualization.terrain_card import write_terrain_card
 
 SUPPORTED_ROAD_TYPES = sorted(OSMReader.SUPPORTED_HIGHWAYS)
 
@@ -922,7 +923,12 @@ def run_recap(args: argparse.Namespace) -> None:
 
 def run_demo_command(args: argparse.Namespace) -> None:
     """合成データによるゼロセットアップデモを実行する。"""
-    result = run_demo(Path(args.output_dir), card_path=args.share_card, mode=args.mode)
+    result = run_demo(
+        Path(args.output_dir),
+        card_path=args.share_card,
+        mode=args.mode,
+        terrain_card_path=args.terrain_card,
+    )
     statistics = result.segment.statistics()
     difficulty = calculate_difficulty(statistics)
     score = calculate_score(statistics)
@@ -955,6 +961,8 @@ def run_demo_command(args: argparse.Namespace) -> None:
     print(f"Segments GeoJSON  : {result.geojson_path}")
     print(f"Gradient map      : {result.map_path}")
     print(f"Share card (SVG)  : {result.card_path}")
+    if result.terrain_card_path is not None:
+        print(f"Terrain card      : {result.terrain_card_path}")
 
 
 def run_network(args: argparse.Namespace) -> None:
@@ -1266,6 +1274,22 @@ def main() -> None:
     )
 
     analyze.add_argument(
+        "--terrain-card",
+        type=Path,
+        help=(
+            "Optional terrain-card output path (.svg or .png; hillshade "
+            "terrain with the route, legend, scale bar and attribution; "
+            "--route only)"
+        ),
+    )
+
+    analyze.add_argument(
+        "--terrain-card-hide-location",
+        action="store_true",
+        help="Hide the title and coordinates on the terrain card",
+    )
+
+    analyze.add_argument(
         "--mode",
         choices=[
             "road",
@@ -1448,6 +1472,12 @@ def main() -> None:
         help="SVG share-card path (default: <output-dir>/share_card.svg)",
     )
     demo_parser.add_argument(
+        "--terrain-card",
+        type=Path,
+        help="Terrain-card path (.svg or .png, synthetic terrain)",
+    )
+
+    demo_parser.add_argument(
         "--mode",
         choices=[
             "road",
@@ -1528,6 +1558,10 @@ def main() -> None:
 
     if args.share_card and args.network:
         print("Error: --share-card is only available with --route.")
+        return
+
+    if args.terrain_card and args.network:
+        print("Error: --terrain-card is only available with --route.")
         return
 
     if args.network:
@@ -1669,6 +1703,24 @@ def main() -> None:
                 orienteering=orienteering_summary,
             )
             print(f"Share card (SVG)  : {args.share_card}")
+        if args.terrain_card:
+            if args.dem == "gsi":
+                attribution = GSI_ATTRIBUTION
+            elif args.dem == "auto":
+                attribution = "Copernicus DEM GLO-30"
+            elif args.terrain_card_hide_location:
+                attribution = "DEMファイル"
+            else:
+                attribution = f"DEMファイル（{dem_file.name}）"
+            write_terrain_card(
+                road_segment,
+                args.terrain_card,
+                route_file.stem,
+                dem_loader.get_elevation,
+                attribution=attribution,
+                hide_location=args.terrain_card_hide_location,
+            )
+            print(f"Terrain card      : {args.terrain_card}")
     except (ValueError, RuntimeError, rasterio.errors.RasterioIOError) as error:
         print(f"Error: {error}")
 

@@ -23,7 +23,7 @@ th { background: #f6f8fa; }
 small { color: #555; }
 #mode { margin: 16px 0 0; font-size: 16px; }
 #mode label { margin-right: 18px; cursor: pointer; }
-#share { display: none; margin-top: 16px; padding: 12px 20px; font-size: 16px;
+#share, #terrain { display: none; margin-top: 16px; padding: 12px 20px; font-size: 16px;
   border: 0; border-radius: 10px; background: #10222e; color: #fff;
   cursor: pointer; }
 </style>
@@ -165,6 +165,11 @@ GPXに記録された標高から計算します）。ふりかえりカード�
 <svg id="profile" viewBox="0 0 1000 300" role="img"
   aria-label="Elevation profile"></svg>
 <button id="share" type="button">シェアカード画像をダウンロード（PNG）</button>
+<button id="terrain" type="button">地形図カード画像をダウンロード（PNG）</button>
+<label id="terrain-hide-label" style="display:none"><input id="terrain-hide" type="checkbox"/> 地形図カードで場所を伏せる（地名・座標を入れない）</label>
+<p><small>地形図カードは、ボタンを押した時だけルート周辺の標高を取得して
+陰影起伏図を作ります。その際、座標範囲が国土地理院（日本国内）または
+Open-Meteo（それ以外）へ送られます。出典はカードに明記します。</small></p>
 <div id="stats"></div>
 <p><small>Climb categories are estimates (score = length km × average
 gradient %; HC &ge;100, Cat 1 &ge;60, Cat 2 &ge;40, Cat 3 &ge;20,
@@ -1329,6 +1334,241 @@ function downloadShareCard() {
   }, "image/png");
 }
 document.getElementById("share").addEventListener("click", downloadShareCard);
+// 地形図カード（PNG）: ルート周辺の標高グリッドから陰影起伏図を作り、
+// ルート・凡例・縮尺・方位・出典を重ねる。Python版
+// wrgd.visualization.terrain_card と同じ要素・言い回し。
+// 標高取得はボタンを押した時だけ行い、座標範囲が国土地理院
+// （日本国内）またはOpen-Meteo（それ以外）へ送られる。
+async function downloadTerrainCard() {
+  if (!shareData) return;
+  const d = shareData;
+  const hide = document.getElementById("terrain-hide").checked;
+  const button = document.getElementById("terrain");
+  button.disabled = true;
+  try {
+    const lats = d.points.map((p) => p.lat), lons = d.points.map((p) => p.lon);
+    const centerLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const centerLon = (Math.min(...lons) + Math.max(...lons)) / 2;
+    const mPerDegLat = 111320;
+    const mPerDegLon = 111320 * Math.max(0.1, Math.cos(centerLat * Math.PI / 180));
+    let widthM = Math.max((Math.max(...lons) - Math.min(...lons)) * mPerDegLon, 100);
+    let heightM = Math.max((Math.max(...lats) - Math.min(...lats)) * mPerDegLat, 100);
+    const marginM = Math.max(300, 0.18 * Math.max(widthM, heightM));
+    widthM += 2 * marginM; heightM += 2 * marginM;
+    const aspect = 760 / 430;
+    if (widthM / heightM < aspect) widthM = heightM * aspect;
+    else heightM = widthM / aspect;
+    const minLat = centerLat - heightM / 2 / mPerDegLat;
+    const maxLat = centerLat + heightM / 2 / mPerDegLat;
+    const minLon = centerLon - widthM / 2 / mPerDegLon;
+    const maxLon = centerLon + widthM / 2 / mPerDegLon;
+    const cols = 240, rows = Math.round(cols / aspect);
+    const gridPoints = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        gridPoints.push({
+          lat: maxLat - (maxLat - minLat) * r / (rows - 1),
+          lon: minLon + (maxLon - minLon) * c / (cols - 1),
+        });
+      }
+    }
+    let elevations = null, attribution = "";
+    const gsi = await fetchGsiElevations(gridPoints, GSI_LEVELS.slice(1), true);
+    if (gsi) {
+      elevations = gsi.elevations;
+      attribution = "国土地理院（標高タイル）";
+    } else {
+      elevations = await fetchElevations(gridPoints);
+      attribution = "Copernicus DEM GLO-90 (Open-Meteo)";
+    }
+    const finite = elevations.filter((e) => e !== null && Number.isFinite(e))
+      .sort((a, b) => a - b);
+    if (!finite.length) throw new Error("標高を取得できませんでした。");
+    const median = finite[Math.floor(finite.length / 2)];
+    const grid = elevations.map((e) =>
+      e !== null && Number.isFinite(e) ? e : median);
+    const low = Math.min(...grid), high = Math.max(...grid);
+    const sortedGrid = [...grid].sort((a, b) => a - b);
+    const tintLow = sortedGrid[Math.floor(sortedGrid.length * 0.02)];
+    const tintHigh = sortedGrid[Math.floor(sortedGrid.length * 0.98)];
+    const span = high - low;
+    const interval = [5, 10, 20, 50, 100, 200, 500]
+      .find((v) => span / v <= 12) || 1000;
+    const stops = [[0, 86, 140, 92], [0.35, 150, 170, 105],
+      [0.55, 205, 190, 130], [0.75, 175, 135, 95],
+      [0.9, 150, 120, 105], [1, 245, 245, 242]];
+    const cellX = widthM / (cols - 1), cellY = heightM / (rows - 1);
+    const off = document.createElement("canvas");
+    off.width = cols; off.height = rows;
+    const offCtx = off.getContext("2d");
+    const image = offCtx.createImageData(cols, rows);
+    const at = (r, c) => grid[Math.min(rows - 1, Math.max(0, r)) * cols +
+      Math.min(cols - 1, Math.max(0, c))];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const dzDx = (at(r, c + 1) - at(r, c - 1)) / (2 * cellX);
+        const dzDn = (at(r - 1, c) - at(r + 1, c)) / (2 * cellY);
+        const slope = Math.atan(Math.hypot(dzDx, dzDn));
+        const asp = Math.atan2(-dzDn, dzDx);
+        let shade = Math.sin(Math.PI / 4) * Math.cos(slope) +
+          Math.cos(Math.PI / 4) * Math.sin(slope) *
+          Math.cos(315 * Math.PI / 180 - asp);
+        shade = Math.min(1, Math.max(0, shade));
+        const ratio = tintHigh > tintLow ?
+          Math.min(1, Math.max(0, (at(r, c) - tintLow) / (tintHigh - tintLow))) : 0;
+        let rgb = stops[stops.length - 1].slice(1);
+        for (let i = 0; i < stops.length - 1; i++) {
+          const a = stops[i], b = stops[i + 1];
+          if (ratio >= a[0] && ratio <= b[0]) {
+            const t = (ratio - a[0]) / (b[0] - a[0]);
+            rgb = [1, 2, 3].map((k) => a[k] + t * (b[k] - a[k]));
+            break;
+          }
+        }
+        let factor = 0.45 + 0.65 * shade;
+        const phase = Math.abs(at(r, c) / interval -
+          Math.round(at(r, c) / interval));
+        if (phase < 0.025) factor *= 0.78;
+        const idx = (r * cols + c) * 4;
+        image.data[idx] = Math.min(255, rgb[0] * factor);
+        image.data[idx + 1] = Math.min(255, rgb[1] * factor);
+        image.data[idx + 2] = Math.min(255, rgb[2] * factor);
+        image.data[idx + 3] = 255;
+      }
+    }
+    offCtx.putImageData(image, 0, 0);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200; canvas.height = 630;
+    const ctx = canvas.getContext("2d");
+    const font = (size, bold) => (bold ? "bold " : "") + size +
+      "px 'Hiragino Sans', 'Noto Sans JP', 'Noto Sans CJK JP', sans-serif";
+    ctx.fillStyle = "#10222e"; ctx.fillRect(0, 0, 1200, 630);
+    const title = hide ? "地形図カード" :
+      d.name.replace(/\.gpx$/i, "");
+    ctx.fillStyle = "#ffffff"; ctx.font = font(50, true);
+    ctx.fillText(title.length > 24 ? title.slice(0, 23) + "…" : title, 60, 82);
+    ctx.fillStyle = "#b8cdd8"; ctx.font = font(26);
+    ctx.fillText("陰影起伏図にルートを重ねた地形図カード", 60, 124);
+    const mapX = 40, mapY = 150, mapW = 760, mapH = 430;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, mapX, mapY, mapW, mapH);
+    ctx.strokeStyle = "#b8cdd8"; ctx.lineWidth = 2;
+    ctx.strokeRect(mapX, mapY, mapW, mapH);
+    const project = (p) => [
+      mapX + (p.lon - minLon) / (maxLon - minLon) * mapW,
+      mapY + (maxLat - p.lat) / (maxLat - minLat) * mapH,
+    ];
+    const gradColor = (g) => Math.abs(g) < 3 ? "#2ca02c" :
+      Math.abs(g) < 6 ? "#e6c200" : Math.abs(g) < 9 ? "#ff7f0e" : "#d62728";
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = 7;
+    ctx.beginPath();
+    d.points.forEach((p, i) => {
+      const [x, y] = project(p);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    for (let i = 0; i < d.points.length - 1; i++) {
+      const [x1, y1] = project(d.points[i]);
+      const [x2, y2] = project(d.points[i + 1]);
+      ctx.strokeStyle = gradColor(d.gradients[i] || 0);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+    const highest = Math.max(...d.elevations);
+    const highestIndex = d.elevations.indexOf(highest);
+    for (const [index, label, color] of [
+      [0, "スタート", "#2ca02c"],
+      [d.points.length - 1, "ゴール", "#d62728"],
+      [highestIndex, "一番高い所 " + Math.round(highest) + " m", "#ffb454"],
+    ]) {
+      const [x, y] = project(d.points[index]);
+      ctx.fillStyle = color; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(x, y, 8, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      ctx.font = font(21, true); ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = "#10222e"; ctx.lineWidth = 4;
+      const labelX = x > mapX + mapW - 220 ? x - 12 : x + 12;
+      ctx.textAlign = x > mapX + mapW - 220 ? "end" : "start";
+      ctx.strokeText(label, labelX, y + 7);
+      ctx.fillText(label, labelX, y + 7);
+      ctx.textAlign = "start";
+    }
+    ctx.fillStyle = "#ffffff"; ctx.font = font(20, true);
+    ctx.textAlign = "center";
+    ctx.fillText("N", mapX + mapW - 36, mapY + 24);
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(mapX + mapW - 36, mapY + 58);
+    ctx.lineTo(mapX + mapW - 36, mapY + 32);
+    ctx.stroke();
+    ctx.textAlign = "start";
+    const metersPerPx = widthM / mapW;
+    const scaleM = [100, 200, 500, 1000, 2000, 5000, 10000, 20000]
+      .find((v) => v / metersPerPx >= 70) || 50000;
+    const scalePx = scaleM / metersPerPx;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(mapX + 24, mapY + mapH - 22, scalePx, 7);
+    ctx.font = font(19);
+    ctx.strokeStyle = "#10222e"; ctx.lineWidth = 3;
+    const scaleLabel = scaleM >= 1000 ? (scaleM / 1000) + " km" : scaleM + " m";
+    ctx.strokeText(scaleLabel, mapX + 24, mapY + mapH - 30);
+    ctx.fillText(scaleLabel, mapX + 24, mapY + mapH - 30);
+    ctx.fillStyle = "#1a3444";
+    ctx.fillRect(830, mapY, 330, mapH);
+    const stats = [
+      ["距離", d.totalKm.toFixed(1) + " km"],
+      ["登った高さ", Math.round(d.ascent) + " m"],
+      ["下った高さ", Math.round(d.descent) + " m"],
+      ["一番高い所", Math.round(highest) + " m"],
+      ["等高線間隔", interval + " m"],
+    ];
+    let y = mapY + 52;
+    for (const [label, value] of stats) {
+      ctx.fillStyle = "#b8cdd8"; ctx.font = font(23);
+      ctx.fillText(label, 858, y);
+      ctx.fillStyle = "#ffffff"; ctx.font = font(27, true);
+      ctx.textAlign = "end"; ctx.fillText(value, 1132, y); ctx.textAlign = "start";
+      y += 46;
+    }
+    y += 8;
+    ctx.fillStyle = "#b8cdd8"; ctx.font = font(22);
+    ctx.fillText("線の色＝坂のキツさ", 858, y);
+    y += 18;
+    for (const [color, label] of [["#2ca02c", "ゆるやか"],
+        ["#e6c200", "そこそこ"], ["#ff7f0e", "きつい"],
+        ["#d62728", "とてもきつい"]]) {
+      y += 34;
+      ctx.fillStyle = color; ctx.fillRect(858, y - 18, 34, 14);
+      ctx.fillStyle = "#ffffff"; ctx.font = font(22);
+      ctx.fillText(label, 906, y);
+    }
+    ctx.fillStyle = "#b8cdd8"; ctx.font = font(20);
+    ctx.fillText("地形の標高 " + Math.round(low) + "〜" +
+      Math.round(high) + " m", 858, mapY + mapH - 24);
+    ctx.font = font(19);
+    const footer = hide ?
+      "場所を伏せています（地名・座標は入れていません）" :
+      "中心 " + centerLat.toFixed(4) + ", " + centerLon.toFixed(4);
+    ctx.fillText(footer + " / 出典: " + attribution, 60, 606);
+    ctx.textAlign = "end";
+    ctx.fillText("WRGD", 1140, 606);
+    ctx.textAlign = "start";
+    canvas.toBlob((blob) => {
+      const link = document.createElement("a");
+      link.download = (hide ? "terrain-card" :
+        title.replace(/[^\w-]+/g, "-")) + "-terrain-card.png";
+      link.href = URL.createObjectURL(blob);
+      link.click();
+      URL.revokeObjectURL(link.href);
+    });
+  } catch (error) {
+    errorEl.textContent = String(error.message || error);
+  } finally {
+    button.disabled = false;
+  }
+}
+document.getElementById("terrain").addEventListener("click", downloadTerrainCard);
+
 
 async function handleFile(file) {
   errorEl.textContent = "";
@@ -1731,6 +1971,8 @@ function render(name, points, source, controls) {
   shareData = { name, totalKm, ascent, descent, cumulative, elevations,
     gradients, climbs, corners, points, controls };
   document.getElementById("share").style.display = "block";
+  document.getElementById("terrain").style.display = "block";
+  document.getElementById("terrain-hide-label").style.display = "block";
 }
 
 // ゲレンデ下調べ: 同梱のコース線（OpenStreetMap）と国土地理院

@@ -28,6 +28,7 @@ from wrgd.road.builder import RoadSegmentBuilder
 from wrgd.road.segment import RoadSegment
 from wrgd.visualization.leaflet import export_leaflet_map
 from wrgd.visualization.share_card import write_share_card
+from wrgd.visualization.terrain_card import write_terrain_card
 
 # 合成DEMの範囲（緯度・経度）。実在の地形とは無関係な値。
 _DEM_BOUNDS = (137.94, 34.96, 138.06, 35.10)  # 西, 南, 東, 北
@@ -45,6 +46,7 @@ class DemoResult:
     geojson_path: Path
     map_path: Path
     card_path: Path
+    terrain_card_path: Path | None = None
 
 
 def demo_route_coordinates() -> list[tuple[float, float]]:
@@ -120,8 +122,16 @@ def demo_orienteering_summary(segment: RoadSegment) -> OrienteeringSummary:
     return analyze_orienteering(segment, controls=controls, times=times)
 
 
+def demo_elevation(latitude: float, longitude: float) -> float:
+    """合成DEMの標高を1点分返す（地形図カードのデモ用）。"""
+    return float(_synthetic_elevations(np.array([latitude]), np.array([longitude]))[0])
+
+
 def run_demo(
-    output_dir: Path, card_path: Path | None = None, mode: str = "road"
+    output_dir: Path,
+    card_path: Path | None = None,
+    mode: str = "road",
+    terrain_card_path: Path | None = None,
 ) -> DemoResult:
     """合成データで解析を実行し、PNG・GeoJSON・HTML地図・シェアカードを書き出す。"""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -159,10 +169,19 @@ def run_demo(
             demo_orienteering_summary(segment) if mode == "orienteering" else None
         ),
     )
+    if terrain_card_path is not None:
+        write_terrain_card(
+            segment,
+            terrain_card_path,
+            "デモの峠道（合成データ）",
+            demo_elevation,
+            attribution="合成データ（実在の地形ではありません）",
+        )
     return DemoResult(
         segment=segment,
         profile_path=profile_path,
         geojson_path=geojson_path,
         map_path=map_path,
         card_path=card_path,
+        terrain_card_path=terrain_card_path,
     )
