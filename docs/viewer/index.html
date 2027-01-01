@@ -1422,7 +1422,7 @@ async function downloadTerrainCard() {
     let heightM = Math.max((Math.max(...lats) - Math.min(...lats)) * mPerDegLat, 100);
     const marginM = Math.max(300, 0.18 * Math.max(widthM, heightM));
     widthM += 2 * marginM; heightM += 2 * marginM;
-    const aspect = 760 / 430;
+    const aspect = 760 / 420;
     if (widthM / heightM < aspect) widthM = heightM * aspect;
     else heightM = widthM / aspect;
     const minLat = centerLat - heightM / 2 / mPerDegLat;
@@ -1516,7 +1516,7 @@ async function downloadTerrainCard() {
     ctx.fillText(title.length > 24 ? title.slice(0, 23) + "…" : title, 60, 82);
     ctx.fillStyle = "#b8cdd8"; ctx.font = font(26);
     ctx.fillText("陰影起伏図にルートを重ねた地形図カード", 60, 124);
-    const mapX = 40, mapY = 150, mapW = 760, mapH = 430;
+    const mapX = 40, mapY = 150, mapW = 760, mapH = 420;
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(off, mapX, mapY, mapW, mapH);
     ctx.strokeStyle = "#b8cdd8"; ctx.lineWidth = 2;
@@ -1544,21 +1544,56 @@ async function downloadTerrainCard() {
     }
     const highest = Math.max(...d.elevations);
     const highestIndex = d.elevations.indexOf(highest);
+    // 同じ地点に重なるマーカー（ゴール＝一番高い所など）はラベルを
+    // 1つにまとめ、置き場所は重ならない候補から選ぶ（Python版と同じ）。
+    const markerMap = new Map();
     for (const [index, label, color] of [
       [0, "スタート", "#2ca02c"],
       [d.points.length - 1, "ゴール", "#d62728"],
       [highestIndex, "一番高い所 " + Math.round(highest) + " m", "#ffb454"],
     ]) {
-      const [x, y] = project(d.points[index]);
-      ctx.fillStyle = color; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3;
+      if (markerMap.has(index)) markerMap.get(index).label += "・" + label;
+      else markerMap.set(index, { index, label, color });
+    }
+    const markers = [...markerMap.values()];
+    const placedLabels = [];
+    ctx.font = font(21, true);
+    for (const marker of markers) {
+      const [x, y] = project(d.points[marker.index]);
+      const labelWidth = ctx.measureText(marker.label).width;
+      const candidates = [
+        [x + 14, y - 10], [x + 14, y + 28],
+        [x - 14 - labelWidth, y - 10], [x - 14 - labelWidth, y + 28],
+      ];
+      const overlapArea = ([left, baseline]) => {
+        const box = [left, baseline - 21, left + labelWidth, baseline + 6];
+        let area = 0;
+        area += Math.max(0, mapX + 4 - box[0]) * 21;
+        area += Math.max(0, box[2] - (mapX + mapW - 4)) * 21;
+        area += Math.max(0, mapY + 4 - box[1]) * labelWidth;
+        area += Math.max(0, box[3] - (mapY + mapH - 4)) * labelWidth;
+        for (const other of placedLabels) {
+          const ox = Math.min(box[2], other[2]) - Math.max(box[0], other[0]);
+          const oy = Math.min(box[3], other[3]) - Math.max(box[1], other[1]);
+          if (ox > 0 && oy > 0) area += ox * oy;
+        }
+        for (const other of markers) {
+          const [mx, my] = project(d.points[other.index]);
+          if (box[0] - 10 < mx && mx < box[2] + 10 &&
+              box[1] - 10 < my && my < box[3] + 10) area += 400;
+        }
+        return area;
+      };
+      const [labelX, labelY] = candidates
+        .reduce((best, c) => overlapArea(c) < overlapArea(best) ? c : best);
+      placedLabels.push([labelX, labelY - 21, labelX + labelWidth, labelY + 6]);
+      ctx.fillStyle = marker.color; ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(x, y, 8, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
-      ctx.font = font(21, true); ctx.fillStyle = "#ffffff";
-      ctx.strokeStyle = "#10222e"; ctx.lineWidth = 4;
-      const labelX = x > mapX + mapW - 220 ? x - 12 : x + 12;
-      ctx.textAlign = x > mapX + mapW - 220 ? "end" : "start";
-      ctx.strokeText(label, labelX, y + 7);
-      ctx.fillText(label, labelX, y + 7);
-      ctx.textAlign = "start";
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = "#10222e"; ctx.lineWidth = 5;
+      ctx.strokeText(marker.label, labelX, labelY);
+      ctx.fillText(marker.label, labelX, labelY);
     }
     ctx.fillStyle = "#ffffff"; ctx.font = font(20, true);
     ctx.textAlign = "center";
@@ -1589,36 +1624,39 @@ async function downloadTerrainCard() {
       ["一番高い所", Math.round(highest) + " m"],
       ["等高線間隔", interval + " m"],
     ];
-    let y = mapY + 52;
+    let y = mapY + 46;
     for (const [label, value] of stats) {
       ctx.fillStyle = "#b8cdd8"; ctx.font = font(23);
       ctx.fillText(label, 858, y);
       ctx.fillStyle = "#ffffff"; ctx.font = font(27, true);
       ctx.textAlign = "end"; ctx.fillText(value, 1132, y); ctx.textAlign = "start";
-      y += 46;
+      y += 42;
     }
-    y += 8;
+    y += 6;
     ctx.fillStyle = "#b8cdd8"; ctx.font = font(22);
     ctx.fillText("線の色＝坂のキツさ", 858, y);
-    y += 18;
+    y += 14;
     for (const [color, label] of [["#2ca02c", "ゆるやか"],
         ["#e6c200", "そこそこ"], ["#ff7f0e", "きつい"],
         ["#d62728", "とてもきつい"]]) {
-      y += 34;
+      y += 28;
       ctx.fillStyle = color; ctx.fillRect(858, y - 18, 34, 14);
       ctx.fillStyle = "#ffffff"; ctx.font = font(22);
       ctx.fillText(label, 906, y);
     }
     ctx.fillStyle = "#b8cdd8"; ctx.font = font(20);
     ctx.fillText("地形の標高 " + Math.round(low) + "〜" +
-      Math.round(high) + " m", 858, mapY + mapH - 24);
-    ctx.font = font(19);
+      Math.round(high) + " m", 858, mapY + mapH - 14);
+    // フッターは2行に分け、出典とWRGDのURLが重ならないようにする。
+    ctx.font = font(17);
     const footer = hide ?
       "場所を伏せています（地名・座標は入れていません）" :
       "中心 " + centerLat.toFixed(4) + ", " + centerLon.toFixed(4);
-    ctx.fillText(footer + " / 出典: " + attribution, 60, 606);
+    ctx.fillText(footer + " / 出典: " + attribution, 60, 596);
     ctx.textAlign = "end";
-    ctx.fillText("WRGD", 1140, 606);
+    ctx.fillText(
+      "WRGD bonchan0171-ops.github.io/world-road-gradient-database/viewer/",
+      1140, 618);
     ctx.textAlign = "start";
     canvas.toBlob((blob) => {
       const link = document.createElement("a");
