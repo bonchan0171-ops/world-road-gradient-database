@@ -7,6 +7,32 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.23.0 - 2027-01-01
+
+### Added
+
+- Tour de France climb comparison （ツール比較）: each detected climb
+  is compared with eight famous Tour climbs bundled as approximate
+  public-source figures (checked 2027-01, source recorded per climb
+  in `tour_climbs.json`) — アルプ・デュエズ (Alpe d'Huez),
+  モン・ヴァントゥ (Mont Ventoux), トゥールマレー (Tourmalet),
+  ガリビエ (Galibier), オービスク (Aubisque),
+  クロワ・ド・フェール (Croix de Fer), グラノン (Granon), and
+  プランシュ・デ・ベル・フィーユ (Planche des Belles Filles),
+  each with distance, elevation gain, average/maximum gradient, and
+  summit elevation. The CLI report and the browser viewer's climbs
+  table show which famous climb the gradient feels like (closest
+  average gradient), the scale (geometric mean of the distance ratio
+  and the ascent ratio, e.g. "about 50 % scale of Alpe d'Huez"), and
+  the famous climb whose overall shape (distance, ascent, average
+  gradient) is closest. The share-card badge now carries the
+  comparison ("アルプ・デュエズの約50%スケール！"), with the
+  category guide moved to the card subtitle. A guide for fun, not an
+  official category or difficulty rating; famous-climb figures vary
+  with where the climb is taken to start and finish. In Python:
+  `wrgd.tour_climbs` (`load_famous_climbs` / `compare_climb` /
+  `format_tour_comparison`).
+
 ## v1.22.0 - 2027-01-01
 
 ### Added

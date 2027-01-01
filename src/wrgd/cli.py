@@ -137,6 +137,7 @@ from wrgd.timeline import (
     summarize,
     thin_segments,
 )
+from wrgd.tour_climbs import format_tour_comparison
 from wrgd.visualization.leaflet import export_leaflet_map
 from wrgd.visualization.share_card import write_share_card
 from wrgd.visualization.terrain_card import write_terrain_card
@@ -200,6 +201,11 @@ def print_climbs(road_segment: RoadSegment) -> None:
             f"avg {climb.average_gradient_pct:.1f} %, "
             f"max {climb.max_gradient_pct:.1f} %, {category}"
         )
+        print(f"      {format_tour_comparison(climb)}")
+    print(
+        "  （ツール比較は目安。有名峠の数値は公開情報に基づく概略値で、"
+        "規模は距離比と獲得標高比の幾何平均）"
+    )
 
 
 def print_corners(road_segment: RoadSegment) -> None:

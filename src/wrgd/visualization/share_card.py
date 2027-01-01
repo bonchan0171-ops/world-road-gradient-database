@@ -22,9 +22,11 @@ from wrgd.analysis.hike import analyze_hike
 from wrgd.analysis.orienteering import analyze_orienteering, format_pace
 from wrgd.analysis.run import analyze_run, analyze_trail
 from wrgd.analysis.ski import analyze_ski
+from wrgd.models.climb import Climb
 from wrgd.models.corner import CornerSummary
 from wrgd.models.orienteering import OrienteeringSummary
 from wrgd.road.segment import RoadSegment
+from wrgd.tour_climbs import compare_climb
 
 CARD_WIDTH = 1200
 CARD_HEIGHT = 630
@@ -65,17 +67,41 @@ def _gradient_color(gradient: float) -> str:
     return "#d62728"
 
 
-def _climb_badge(segment: RoadSegment) -> str | None:
-    """一番格の高い峠のバッジ文言を返す。なければ None。
-
-    格付けは推定（距離km × 平均勾配% のスコア）である。
-    """
+def _best_climb(segment: RoadSegment) -> Climb | None:
+    """一番格の高い峠（カテゴリ付き）を返す。なければ None。"""
     climbs = [c for c in detect_climbs(segment) if c.category != "uncategorized"]
     if not climbs:
         return None
-    best = max(climbs, key=lambda climb: climb.score)
-    label = "HC級" if best.category == "HC" else f"{best.category}級"
-    return f"{label}の峠を制覇！"
+    return max(climbs, key=lambda climb: climb.score)
+
+
+def _climb_badge(segment: RoadSegment) -> str | None:
+    """一番格の高い峠のツール比較バッジ文言を返す。なければ None。
+
+    例: 「アルプ・デュエズの約50%スケール！」。比較は目安で、
+    有名峠の数値は公開情報に基づく概略値である。
+    """
+    best = _best_climb(segment)
+    if best is None:
+        return None
+    return str(compare_climb(best).badge)
+
+
+def _badge_font_size(badge: str) -> int:
+    """バッジ文言の長さに応じた文字サイズを返す。"""
+    if len(badge) <= 11:
+        return 32
+    if len(badge) <= 15:
+        return 24
+    return 19
+
+
+def _climb_category_label(segment: RoadSegment) -> str | None:
+    """一番格の高い峠のカテゴリ表記（例: HC級）を返す。なければ None。"""
+    best = _best_climb(segment)
+    if best is None:
+        return None
+    return "HC級" if best.category == "HC" else f"{best.category}級"
 
 
 class _BirdProjection:
@@ -584,7 +610,12 @@ def build_share_card_svg(
             ("コーナー", f"{corners.total_count} 個"),
             ("ヘアピン", f"{corners.hairpin_count} 個"),
         ]
-        subtitle = "峠とコーナーの記録"
+        category_label = _climb_category_label(segment)
+        subtitle = (
+            f"峠とコーナーの記録（{category_label}・目安）"
+            if category_label is not None
+            else "峠とコーナーの記録"
+        )
     bird_svg, exaggeration = _bird_view(
         segment,
         corners,
@@ -601,7 +632,7 @@ def build_share_card_svg(
             f'<rect x="800" y="48" width="340" height="64" rx="32" '
             f'fill="{_ACCENT}"/>'
             f'<text x="970" y="91" '
-            f'font-size="{32 if len(badge) <= 11 else 27}" '
+            f'font-size="{_badge_font_size(badge)}" '
             f'font-weight="bold" text-anchor="middle" fill="#10222e">'
             f"{escape(badge)}</text>"
         )

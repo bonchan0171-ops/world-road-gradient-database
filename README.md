@@ -108,8 +108,15 @@ WRGD currently supports:
   an estimated rock wall (height, angle, slab / near-vertical /
   overhang-like guide, Tokyo Tower conversion) — an estimate that
   does not guarantee the actual wall angle, climbability, or safety
+- Tour de France climb comparison （ツール比較）: each detected climb
+  is compared with eight famous Tour climbs (Alpe d'Huez, Mont
+  Ventoux, Tourmalet, Galibier, Aubisque, Croix de Fer, Granon,
+  Planche des Belles Filles) — "the gradient feels like Alpe d'Huez,
+  at about 50% scale" — in the CLI report, the browser viewer, and
+  the share-card badge
 - Share-card image of your result (distance, ascent, corners, hairpins,
-  climb badge, bird's-eye view of the route) to post on social media
+  Tour-comparison badge, bird's-eye view of the route) to post on
+  social media
 - Terrain-card image （地形図カード): a hillshade-style terrain map
   around the route with contours, the gradient-colored route, legend,
   scale bar, north arrow and source attribution (SVG/PNG; location
@@ -194,6 +201,33 @@ The report includes detected climbs with Tour de France-style categories
 `score = length (km) × average gradient (%)`
 (HC ≥ 100, Cat 1 ≥ 60, Cat 2 ≥ 40, Cat 3 ≥ 20, Cat 4 ≥ 10).
 In Python: `from wrgd.analysis import detect_climbs`.
+
+Each detected climb also gets a playful Tour de France comparison
+（ツール比較）: which famous climb its gradient feels like, and at
+what scale. Eight famous climbs are bundled — アルプ・デュエズ
+(Alpe d'Huez, 14.5 km / +1121 m / avg 7.9 %), モン・ヴァントゥ
+(Mont Ventoux from Bédoin, 21.8 km / +1598 m / 7.5 %),
+トゥールマレー (Tourmalet from Luz-Saint-Sauveur, 19.0 km /
++1404 m / 7.4 %), ガリビエ (Galibier from Valloire, 18.1 km /
++1245 m / 6.9 %), オービスク (Aubisque from Laruns, 16.6 km /
++1190 m / 7.2 %), クロワ・ド・フェール (Croix de Fer from
+Saint-Jean-de-Maurienne, 30.0 km / +1522 m / 5.1 %), グラノン
+(Granon from Saint-Chaffrey, 11.5 km / +1053 m / 9.2 %), and
+プランシュ・デ・ベル・フィーユ (Planche des Belles Filles from
+Plancher-les-Mines, 5.9 km / +503 m / 8.5 %). The famous-climb
+figures are approximate values from public sources (checked
+2027-01; each climb's source is recorded in the bundled
+`tour_climbs.json`), and they vary with where the climb is taken to
+start and finish. The comparison picks the famous climb whose
+average gradient is closest ("the gradient feels like …"), reports
+the scale as the geometric mean of the distance ratio and the
+ascent ratio ("about 50 % scale"), and also names the famous climb
+whose overall shape (distance, ascent, and average gradient) is
+closest. It is a guide for fun, not an official category or
+difficulty rating. The browser viewer shows the same comparison in
+the climbs table, and the share card carries it as a badge
+("アルプ・デュエズの約50%スケール！").
+In Python: `from wrgd.tour_climbs import compare_climb, load_famous_climbs`.
 
 Motorcycle riders care about corners, so the report also counts them:
 how many corners the road has, how many are tight hairpins, the
