@@ -110,6 +110,10 @@ WRGD currently supports:
   does not guarantee the actual wall angle, climbability, or safety
 - Share-card image of your result (distance, ascent, corners, hairpins,
   climb badge, bird's-eye view of the route) to post on social media
+- Terrain-card image （地形図カード): a hillshade-style terrain map
+  around the route with contours, the gradient-colored route, legend,
+  scale bar, north arrow and source attribution (SVG/PNG; location
+  can be hidden)
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30),
   or `--dem gsi` for Japan (GSI elevation tiles, about 1 m)
 - Browser GPX gradient viewer (no install, drag & drop)
@@ -466,6 +470,26 @@ distance, how high you climbed, the steepest gradient, corner and
 hairpin counts, and a badge for the climb category you conquered.
 Ready to post on X or anywhere else. The browser
 viewer downloads it as a PNG; from the CLI, add `--share-card card.svg`.
+Want the terrain itself? Make a terrain card （地形図カード）: a
+hillshade-style map of the land around the route — hypsometric tint,
+shading from a north-west light, contour lines — with the
+gradient-colored route, start/goal/highest-point markers, a legend,
+a scale bar, a north arrow, and the elevation source attribution on
+the card. From the CLI add `--terrain-card card.svg` (or `.png`);
+add `--terrain-card-hide-location` to leave out the title and
+coordinates. The browser viewer has a matching PNG button (with a
+hide-location checkbox); there, elevation is fetched only when you
+press it, sending the coordinate range to the GSI tile server
+(Japan) or Open-Meteo (elsewhere), as noted on the page. The terrain
+look depends on the DEM resolution and is not a substitute for an
+official topographic map. In Python:
+`wrgd.visualization.terrain_card.write_terrain_card`.
+
+```bash
+wrgd analyze --route ride.gpx --dem gsi --terrain-card terrain.png
+wrgd demo --terrain-card terrain.png   # synthetic terrain, no files needed
+```
+
 In hike mode the card becomes a mountain record instead: a
 "標高◯◯m 登頂！" (summit!) badge, distance, ascent, descent, highest
 point, steepest section, and the course-time estimate. In

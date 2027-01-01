@@ -7,6 +7,31 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.21.0 - 2027-01-01
+
+### Added
+
+- Terrain card （地形図カード, `--terrain-card card.svg` / `.png` for
+  `analyze` and `demo`, plus a matching browser-viewer PNG button):
+  a hillshade-style terrain map of the area around the route —
+  hypsometric tint (green lowlands to brown/white heights), hillshade
+  from a north-west light source, and contour lines — with the
+  gradient-colored route, start/goal/highest-point markers, a plain-
+  language legend, a scale bar, a north arrow, distance/ascent/
+  descent/highest-point stats, and the elevation source attribution
+  on the card. `--terrain-card-hide-location` (viewer checkbox)
+  leaves out the title and coordinates. Elevation comes from the
+  same DEM as the analysis (GSI tiles / Copernicus DEM / DEM file);
+  in the viewer it is fetched only when the button is pressed, which
+  sends the coordinate range to the GSI tile server (Japan) or
+  Open-Meteo (elsewhere), as noted on the page. The terrain look
+  depends on the DEM resolution and is not a substitute for an
+  official topographic map. The idea of asking an AI for map making
+  and terrain analysis follows an introduction to QGIS Copilot;
+  QGIS itself is not used and no code was reproduced. In Python:
+  `wrgd.visualization.terrain_card` (`write_terrain_card` /
+  `build_terrain_card_svg`).
+
 ## v1.20.0 - 2026-12-31
 
 ### Added
