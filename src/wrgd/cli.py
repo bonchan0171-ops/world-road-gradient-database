@@ -87,6 +87,17 @@ from wrgd.network import (
     summarize_road_network,
 )
 from wrgd.profile import ElevationProfile
+from wrgd.rally import (
+    ATTRIBUTION as RALLY_ATTRIBUTION,
+)
+from wrgd.rally import (
+    DISCLAIMER as RALLY_DISCLAIMER,
+)
+from wrgd.rally import (
+    analyze_stage,
+    find_stage,
+    load_stages,
+)
 from wrgd.recap import (
     FUJI_HEIGHT_M,
     TOKYO_TOWER_HEIGHT_M,
@@ -767,6 +778,74 @@ def run_ekiden(args: argparse.Namespace) -> None:
     print(f"  格付け    : {analysis.category}（目安、公式ではありません）")
     print(EKIDEN_DISCLAIMER)
     print(EKIDEN_ATTRIBUTION)
+
+
+def run_rally(args: argparse.Namespace) -> None:
+    """ラリーコース下調べ: SS一覧と坂・コーナー解析を表示する。"""
+    if args.stage is None:
+        print("ラリーコース下調べ（収録ステージ、格付けは目安です）:")
+        for stage in load_stages():
+            analysis = analyze_stage(stage)
+            print(
+                f"  {stage.stage_id:12s} {stage.rally} {stage.name}"
+                f"（{stage.surface}、公式{stage.official_km:.2f} km、"
+                f"コーナー{analysis.corner_count}個、"
+                f"キツさ{analysis.grade}）"
+            )
+        print("使い方: wrgd rally --stage turini")
+        print(RALLY_DISCLAIMER)
+        print(RALLY_ATTRIBUTION)
+        return
+    stage = find_stage(args.stage)
+    if stage is None:
+        print(f"Error: ステージが見つかりません: {args.stage}")
+        return
+    analysis = analyze_stage(stage)
+    print(f"{stage.rally} {stage.name}（{stage.country}、推定）")
+    print(f"  {stage.description}")
+    print(f"  路面        : {stage.surface}")
+    print(f"  区間        : {stage.start} → {stage.goal}")
+    print(
+        f"  距離        : 公式{analysis.official_km:.2f} km"
+        f"（概略線{analysis.distance_m / 1000:.1f} km）"
+    )
+    print(f"  公式距離の出典: {stage.reference}")
+    print(
+        f"  累積登り/下り: 約{analysis.ascent_m:.0f} m / "
+        f"約{analysis.descent_m:.0f} m"
+    )
+    print(
+        f"  標高        : 約{analysis.min_elevation_m:.0f}〜"
+        f"{analysis.max_elevation_m:.0f} m"
+    )
+    print(
+        f"  一番キツい坂: {analysis.steepest_at_m / 1000:.1f} km地点付近、"
+        f"約300 m平均で{analysis.steepest_gradient_pct:.1f} %"
+    )
+    bands = " / ".join(
+        f"{label} {share * 100:.0f}%"
+        for (label, _limit), share in zip(
+            GRADIENT_BANDS, analysis.band_shares, strict=True
+        )
+    )
+    print(f"  勾配分布    : {bands}")
+    print(
+        f"  コーナー    : {analysis.corner_count} 個"
+        f"（ヘアピン{analysis.hairpin_count}個、"
+        f"左{analysis.left_count}/右{analysis.right_count}、"
+        f"ワインディング度{analysis.winding_per_km:.1f} 個/km）"
+    )
+    print(
+        f"  クレスト    : 約{analysis.crest_count} か所"
+        "（跳ねるかもしれない起伏の推定）"
+    )
+    print(
+        f"  キツさ格付け: {analysis.grade}"
+        f"（スコア{analysis.grade_score:.1f}、目安、公式ではありません）"
+    )
+    print(f"  標高データ  : {stage.elevation_source}")
+    print(RALLY_DISCLAIMER)
+    print(RALLY_ATTRIBUTION)
 
 
 def run_timeline(args: argparse.Namespace) -> None:
@@ -1462,6 +1541,15 @@ def main() -> None:
         help="平地ペース（例: 4:30）。箱根5区のタイムを試算する",
     )
 
+    rally_parser = subparsers.add_parser(
+        "rally",
+        help="ラリーコース下調べ: 有名SSの坂・コーナー・起伏を調べる",
+    )
+    rally_parser.add_argument(
+        "--stage",
+        help="ステージIDまたは名前（省略で一覧表示。例: turini）",
+    )
+
     demo_parser = subparsers.add_parser(
         "demo",
         help="Run a zero-setup demo with synthetic data (no input files needed)",
@@ -1532,6 +1620,10 @@ def main() -> None:
 
     if args.command == "ekiden":
         run_ekiden(args)
+        return
+
+    if args.command == "rally":
+        run_rally(args)
         return
 
     if args.command == "recap":

@@ -97,6 +97,17 @@ DEM1A (airborne laser survey, about 1 m) where available, then DEM5A
 © OpenStreetMap contributors (ODbL) を基に作成した概略線 /
 標高: 国土地理院（標高タイル）。</small>
 </div>
+<div id="rally" style="margin:16px 0">
+<strong>ラリーコース下調べ</strong>（有名SSの坂・コーナー・起伏を確認）:
+<select id="rally-stage"><option value="">ステージを選ぶ</option></select>
+<p id="rally-result"></p>
+<canvas id="rally-profile" width="720" height="180" style="display:none;max-width:100%"></canvas>
+<small>ステージの線と標高は概略・推定であり、実際の競技コースや
+公式の高低差とは異なります。キツさ格付け（S/A/B/C/D）とクレスト数
+（跳ねるかもしれない起伏）は目安で、公式の難易度ではありません。
+コースの線: © OpenStreetMap contributors (ODbL) を基に作成した概略線 /
+標高: 国土地理院（標高タイル）・Copernicus DEM GLO-30（ESA）。</small>
+</div>
 <div id="route-check" style="margin:16px 0">
 <strong>帰宅/避難ルート確認・車椅子/ベビーカールート</strong>
 （平時に下調べする補助の道具です）:<br/>
@@ -2281,6 +2292,167 @@ document.getElementById("ekiden-simulate").addEventListener("click", async () =>
       splits.map((s, i) => (i + 1) + "km " + ekidenFormatTime(s)).join(" / ");
   } catch (error) {
     simResult.textContent = String(error.message || error);
+  }
+});
+
+
+// ラリーコース下調べ:
+// 同梱の概略線（OpenStreetMap由来）と標高プロファイル（国土地理院
+// 標高タイル・Copernicus DEMから作成）を使う。Python版 wrgd.rally
+// と同じ判定基準。
+let rallyData = null;
+const rallyStageSelect = document.getElementById("rally-stage");
+const rallyResult = document.getElementById("rally-result");
+const rallyProfileCanvas = document.getElementById("rally-profile");
+
+async function loadRally() {
+  if (rallyData) return rallyData;
+  const response = await fetch("rally.json");
+  if (!response.ok) throw new Error("ラリーデータを読み込めませんでした。");
+  rallyData = await response.json();
+  for (const stage of rallyData.stages) {
+    const option = document.createElement("option");
+    option.value = stage.id;
+    option.textContent = stage.rally + " " + stage.name +
+      "（公式" + stage.official_km + " km）";
+    rallyStageSelect.appendChild(option);
+  }
+  return rallyData;
+}
+rallyStageSelect.addEventListener("focus", () => {
+  loadRally().catch((error) => { rallyResult.textContent = String(error.message || error); });
+});
+
+function rallyAnalyze(stage) {
+  const profile = stage.profile;
+  let ascent = 0, descent = 0, reference = profile[0][1];
+  for (const [, elev] of profile.slice(1)) {
+    const diff = elev - reference;
+    if (diff >= 3) { ascent += diff; reference = elev; }
+    else if (diff <= -3) { descent += -diff; reference = elev; }
+  }
+  let steepest = 0, steepestAt = 0;
+  for (let i = 0; i < profile.length; i++) {
+    for (let j = i + 1; j < profile.length; j++) {
+      const run = profile[j][0] - profile[i][0];
+      if (run < 240) continue;
+      const gradient = (profile[j][1] - profile[i][1]) / run * 100;
+      if (gradient > steepest) { steepest = gradient; steepestAt = profile[i][0]; }
+      if (run >= 300) break;
+    }
+  }
+  const bands = [0, 0, 0];
+  for (let i = 1; i < profile.length; i++) {
+    const run = profile[i][0] - profile[i - 1][0];
+    if (run <= 0) continue;
+    const gradient = Math.abs(profile[i][1] - profile[i - 1][1]) / run * 100;
+    bands[gradient < 3 ? 0 : gradient < 6 ? 1 : 2] += run;
+  }
+  const distance = profile[profile.length - 1][0] - profile[0][0];
+  const points = stage.line.map(([lat, lon]) => ({ lat, lon }));
+  const cumulative = [0];
+  for (let i = 1; i < points.length; i++) {
+    cumulative.push(cumulative[i - 1] + haversine(points[i - 1], points[i]));
+  }
+  const corners = detectCorners(points, cumulative);
+  const hairpins = corners.filter((c) => c.category === "hairpin").length;
+  const winding = distance > 0 ? corners.length / (distance / 1000) : 0;
+  let crests = 0, valley = profile[0][1], peak = profile[0][1], climbing = false;
+  for (const [, elev] of profile.slice(1)) {
+    if (climbing) {
+      peak = Math.max(peak, elev);
+      if (peak - elev >= 3) {
+        if (peak - valley >= 3) crests++;
+        climbing = false;
+        valley = elev;
+      }
+    } else {
+      valley = Math.min(valley, elev);
+      if (elev - valley >= 3) { climbing = true; peak = elev; }
+    }
+  }
+  const distanceKm = distance / 1000;
+  const score = winding * 2 + (distanceKm > 0 ? ascent / distanceKm / 5 : 0) +
+    (distance > 0 ? bands[2] / distance : 0) * 20 +
+    (distanceKm > 0 ? crests / distanceKm * 4 : 0);
+  const grade = score >= 30 ? "S" : score >= 22 ? "A" : score >= 15 ? "B" :
+    score >= 9 ? "C" : "D";
+  return { distance, ascent, descent, steepest, steepestAt,
+    bandShares: bands.map((b) => distance > 0 ? b / distance : 0),
+    corners, hairpins, winding, crests, score, grade };
+}
+
+function drawRallyProfile(profile) {
+  const ctx = rallyProfileCanvas.getContext("2d");
+  const width = rallyProfileCanvas.width, height = rallyProfileCanvas.height;
+  ctx.clearRect(0, 0, width, height);
+  const maxDist = profile[profile.length - 1][0];
+  const elevations = profile.map((p) => p[1]);
+  const minEle = Math.min(...elevations), maxEle = Math.max(...elevations);
+  const span = Math.max(10, maxEle - minEle);
+  ctx.beginPath();
+  profile.forEach(([dist, elev], i) => {
+    const x = 40 + (width - 50) * dist / maxDist;
+    const y = height - 25 - (height - 45) * (elev - minEle) / span;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = "#9467bd";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = "#333";
+  ctx.font = "12px sans-serif";
+  ctx.fillText("標高 約" + Math.round(maxEle) + " m", 42, 14);
+  ctx.fillText("約" + Math.round(minEle) + " m", 42, height - 8);
+  ctx.fillText((maxDist / 1000).toFixed(1) + " km", width - 60, height - 8);
+  rallyProfileCanvas.style.display = "block";
+}
+
+rallyStageSelect.addEventListener("change", async () => {
+  if (!rallyStageSelect.value) return;
+  try {
+    const data = await loadRally();
+    const stage = data.stages.find((s) => s.id === rallyStageSelect.value);
+    const analysis = rallyAnalyze(stage);
+    const mapEl = document.getElementById("map");
+    mapEl.style.display = "block";
+    document.getElementById("legend").style.display = "block";
+    if (!map) {
+      map = L.map("map");
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "© OpenStreetMap contributors", maxZoom: 19,
+      }).addTo(map);
+    }
+    if (routeLayer) routeLayer.remove();
+    routeLayer = L.layerGroup();
+    L.polyline(stage.line, { color: "#9467bd", weight: 5 }).addTo(routeLayer);
+    for (const corner of analysis.corners) {
+      if (corner.category !== "hairpin") continue;
+      L.circleMarker([corner.lat, corner.lon], {
+        radius: 7, color: "#d62728", fillOpacity: 0.6,
+      }).bindPopup("ヘアピン（推定）" + corner.distanceKm.toFixed(1) + " km地点付近")
+        .addTo(routeLayer);
+    }
+    routeLayer.addTo(map);
+    map.fitBounds(L.latLngBounds(stage.line));
+    setTimeout(() => map.invalidateSize(), 0);
+    drawRallyProfile(stage.profile);
+    rallyResult.textContent =
+      stage.rally + " " + stage.name + "（" + stage.country + "・" +
+      stage.surface + "）: " + stage.description +
+      " 公式" + stage.official_km + " km（概略線" +
+      (analysis.distance / 1000).toFixed(1) + " km）· 累積登り約" +
+      Math.round(analysis.ascent) + " m / 下り約" + Math.round(analysis.descent) +
+      " m · 一番キツい坂 " + (analysis.steepestAt / 1000).toFixed(1) +
+      " km地点付近 約300 m平均" + analysis.steepest.toFixed(1) + " % · 勾配分布 " +
+      "平坦" + Math.round(analysis.bandShares[0] * 100) + "% / ゆるい坂" +
+      Math.round(analysis.bandShares[1] * 100) + "% / 急な坂" +
+      Math.round(analysis.bandShares[2] * 100) + "% · コーナー" +
+      analysis.corners.length + "個（ヘアピン" + analysis.hairpins +
+      "個、ワインディング度" + analysis.winding.toFixed(1) + "個/km）· クレスト約" +
+      analysis.crests + "か所 · キツさ格付け " + analysis.grade +
+      "（スコア" + analysis.score.toFixed(1) + "、目安）";
+  } catch (error) {
+    rallyResult.textContent = String(error.message || error);
   }
 });
 
