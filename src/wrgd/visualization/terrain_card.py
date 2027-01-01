@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import io
 import math
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,8 +28,8 @@ from wrgd.visualization.share_card import VIEWER_URL
 
 CARD_WIDTH = 1200
 CARD_HEIGHT = 630
-# 地形図パネルの配置（x, y, 幅, 高さ）。
-_MAP_RECT = (40.0, 150.0, 760.0, 430.0)
+# 地形図パネルの配置（x, y, 幅, 高さ）。下にフッター2行分の余白を残す。
+_MAP_RECT = (40.0, 150.0, 760.0, 420.0)
 _BG = "#10222e"
 _PANEL = "#1a3444"
 _TEXT = "#ffffff"
@@ -245,6 +246,118 @@ def _project(grid: TerrainGrid, lat: float, lon: float) -> tuple[float, float]:
     return x, y
 
 
+def _text_width(text: str, font_size: float) -> float:
+    """文字幅の概算（全角=1em、半角=0.55em）。重なり回避の判定用。"""
+    width = 0.0
+    for char in text:
+        if char == " ":
+            width += 0.3
+        elif unicodedata.east_asian_width(char) in ("W", "F"):
+            width += 1.0
+        else:
+            width += 0.55
+    return width * font_size
+
+
+def _truncate(text: str, font_size: float, max_width: float) -> str:
+    """概算幅が上限を超える文字列を末尾省略する。"""
+    if _text_width(text, font_size) <= max_width:
+        return text
+    while text and _text_width(text + "…", font_size) > max_width:
+        text = text[:-1]
+    return text + "…"
+
+
+def _footer_lines(footer: str, attribution: str) -> tuple[str, str]:
+    """フッター2行（左寄せの出典行、右寄せのWRGD行）を返す。
+
+    長い出典URLとWRGDのURLが同じ行で重ならないよう、行を分け、
+    URLはスキームを省いて短く表示する。
+    """
+    short_attribution = attribution.replace("https://", "").replace("http://", "")
+    left = _truncate(f"{footer} / 出典: {short_attribution}", 17, CARD_WIDTH - 120)
+    right = "WRGD " + VIEWER_URL.replace("https://", "").replace("http://", "")
+    return left, right
+
+
+def _markers(segment: RoadSegment, highest: float) -> list[tuple[int, str, str]]:
+    """スタート／ゴール／一番高い所のマーカー一覧を返す。
+
+    同じ地点に重なるもの（ゴール＝一番高い所など）はラベルを
+    1つにまとめ、文字同士が重ならないようにする。
+    """
+    highest_index = max(
+        range(len(segment.elevations)), key=lambda i: segment.elevations[i]
+    )
+    entries = (
+        (0, "スタート", "#2ca02c"),
+        (len(segment.coordinates) - 1, "ゴール", "#d62728"),
+        (highest_index, f"一番高い所 {highest:.0f} m", _ACCENT),
+    )
+    merged: dict[int, tuple[list[str], str]] = {}
+    for index, label, fill in entries:
+        if index in merged:
+            merged[index][0].append(label)
+        else:
+            merged[index] = ([label], fill)
+    return [
+        (index, "・".join(labels), fill) for index, (labels, fill) in merged.items()
+    ]
+
+
+def _label_positions(
+    markers: list[tuple[int, str, str]],
+    points: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """マーカーラベルの左端xとベースラインyを、重ならない位置に決める。
+
+    候補はマーカーの右上・右下・左上・左下の順に試し、パネル内に
+    収まり、既に置いたラベルや他のマーカーに重ならないものを選ぶ。
+    """
+    x0, y0, width, height = _MAP_RECT
+    font_size = 21.0
+    placed: list[tuple[float, float, float, float]] = []
+    marker_points = [points[index] for index, _, _ in markers]
+    positions: list[tuple[float, float]] = []
+    for index, label, _ in markers:
+        x, y = points[index]
+        label_width = _text_width(label, font_size)
+        candidates = (
+            (x + 14, y - 10),
+            (x + 14, y + 28),
+            (x - 14 - label_width, y - 10),
+            (x - 14 - label_width, y + 28),
+        )
+
+        def overlap_area(candidate: tuple[float, float]) -> float:
+            left, baseline = candidate
+            box = (left, baseline - font_size, left + label_width, baseline + 6)
+            area = 0.0
+            # パネル外にはみ出す分を重なりとして数える。
+            area += max(0.0, x0 + 4 - box[0]) * font_size
+            area += max(0.0, box[2] - (x0 + width - 4)) * font_size
+            area += max(0.0, y0 + 4 - box[1]) * label_width
+            area += max(0.0, box[3] - (y0 + height - 4)) * label_width
+            for other in placed:
+                overlap_x = min(box[2], other[2]) - max(box[0], other[0])
+                overlap_y = min(box[3], other[3]) - max(box[1], other[1])
+                if overlap_x > 0 and overlap_y > 0:
+                    area += overlap_x * overlap_y
+            for marker_x, marker_y in marker_points:
+                if box[0] - 10 < marker_x < box[2] + 10 and (
+                    box[1] - 10 < marker_y < box[3] + 10
+                ):
+                    area += 400.0
+            return area
+
+        chosen = min(candidates, key=overlap_area)
+        placed.append(
+            (chosen[0], chosen[1] - font_size, chosen[0] + label_width, chosen[1] + 6)
+        )
+        positions.append(chosen)
+    return positions
+
+
 def build_terrain_card_svg(
     segment: RoadSegment,
     title: str,
@@ -301,23 +414,17 @@ def build_terrain_card_svg(
             f'y2="{points[end][1]:.1f}" stroke="{_gradient_color(gradient)}" '
             'stroke-width="4" stroke-linecap="round"/>'
         )
-    highest_index = max(
-        range(len(segment.elevations)), key=lambda i: segment.elevations[i]
-    )
-    for index, label, fill in (
-        (0, "スタート", "#2ca02c"),
-        (len(points) - 1, "ゴール", "#d62728"),
-        (highest_index, f"一番高い所 {highest:.0f} m", _ACCENT),
+    markers = _markers(segment, highest)
+    for (index, label, fill), (label_x, label_y) in zip(
+        markers, _label_positions(markers, points)
     ):
         x, y = points[index]
-        anchor = "end" if x > x0 + width - 220 else "start"
-        label_x = x - 12 if anchor == "end" else x + 12
         parts.append(
             f'<circle cx="{x:.1f}" cy="{y:.1f}" r="8" fill="{fill}" '
             f'stroke="#ffffff" stroke-width="3"/>'
-            f'<text x="{label_x:.1f}" y="{y + 7:.1f}" font-size="21" '
-            f'font-weight="bold" text-anchor="{anchor}" fill="{_TEXT}" '
-            f'stroke="{_BG}" stroke-width="4" paint-order="stroke">'
+            f'<text class="marker-label" x="{label_x:.1f}" y="{label_y:.1f}" '
+            f'font-size="21" font-weight="bold" fill="{_TEXT}" '
+            f'stroke="{_BG}" stroke-width="5" paint-order="stroke">'
             f"{escape(label)}</text>"
         )
     # 方位（北向き矢印）と縮尺バー。
@@ -351,7 +458,7 @@ def build_terrain_card_svg(
         ("一番高い所", f"{highest:.0f} m"),
         ("等高線間隔", f"{contour_interval(grid.elevations):.0f} m"),
     )
-    y = y0 + 52
+    y = y0 + 46
     for label, value in stats:
         parts.append(
             f'<text x="{panel_x + 28:.0f}" y="{y:.0f}" font-size="23" '
@@ -359,15 +466,15 @@ def build_terrain_card_svg(
             f'<text x="{panel_x + 302:.0f}" y="{y:.0f}" font-size="27" '
             f'font-weight="bold" text-anchor="end" fill="{_TEXT}">{value}</text>'
         )
-        y += 46
-    y += 8
+        y += 42
+    y += 6
     parts.append(
         f'<text x="{panel_x + 28:.0f}" y="{y:.0f}" font-size="22" '
         f'fill="{_SUBTEXT}">線の色＝坂のキツさ</text>'
     )
-    y += 18
+    y += 14
     for color, label in _LEGEND:
-        y += 34
+        y += 28
         parts.append(
             f'<rect class="legend-swatch" x="{panel_x + 28:.0f}" y="{y - 18:.0f}" '
             f'width="34" height="14" fill="{color}"/>'
@@ -377,7 +484,7 @@ def build_terrain_card_svg(
     low = float(np.min(grid.elevations))
     high = float(np.max(grid.elevations))
     parts.append(
-        f'<text x="{panel_x + 28:.0f}" y="{y0 + height - 24:.0f}" '
+        f'<text x="{panel_x + 28:.0f}" y="{y0 + height - 14:.0f}" '
         f'font-size="20" fill="{_SUBTEXT}">地形の標高 {low:.0f}〜{high:.0f} m</text>'
     )
     if hide_location:
@@ -386,11 +493,12 @@ def build_terrain_card_svg(
         center_lat = (grid.min_lat + grid.max_lat) / 2.0
         center_lon = (grid.min_lon + grid.max_lon) / 2.0
         footer = f"中心 {center_lat:.4f}, {center_lon:.4f}"
+    footer_left, footer_right = _footer_lines(footer, attribution)
     parts.append(
-        f'<text x="60" y="606" font-size="19" fill="{_SUBTEXT}">'
-        f"{escape(footer)} / 出典: {escape(attribution)}</text>"
-        f'<text x="1140" y="606" font-size="19" text-anchor="end" '
-        f'fill="{_SUBTEXT}">WRGD {escape(VIEWER_URL)}</text>'
+        f'<text class="footer" x="60" y="596" font-size="17" '
+        f'fill="{_SUBTEXT}">{escape(footer_left)}</text>'
+        f'<text class="footer" x="1140" y="618" font-size="17" '
+        f'text-anchor="end" fill="{_SUBTEXT}">{escape(footer_right)}</text>'
         "</svg>"
     )
     return "".join(parts)
@@ -459,13 +567,12 @@ def _write_png(
             color=_gradient_color(gradient),
             linewidth=2.6,
         )
-    highest_index = max(
-        range(len(segment.elevations)), key=lambda i: segment.elevations[i]
-    )
-    for index, label, color in (
-        (0, "スタート", "#2ca02c"),
-        (len(lons) - 1, "ゴール", "#d62728"),
-        (highest_index, f"一番高い所 {highest:.0f} m", _ACCENT),
+    from matplotlib import patheffects
+
+    points = [_project(grid, lat, lon) for lat, lon in segment.coordinates]
+    markers = _markers(segment, highest)
+    for (index, label, color), (label_x, label_y) in zip(
+        markers, _label_positions(markers, points)
     ):
         axes.plot(
             lons[index],
@@ -474,15 +581,24 @@ def _write_png(
             color=color,
             markeredgecolor="white",
             markersize=9,
+            zorder=5,
         )
+        # カード座標（px）で決めた位置を、ポイント単位のオフセットに換算する
+        # （図は12インチ=1200pxなので 1pt = 100/72 px）。
+        offset_x = (label_x - points[index][0]) * 72 / 100
+        offset_y = (points[index][1] - label_y) * 72 / 100
         axes.annotate(
             label,
             (lons[index], lats[index]),
             color="white",
             fontsize=11,
             fontweight="bold",
-            xytext=(6, 6),
+            xytext=(offset_x, offset_y),
             textcoords="offset points",
+            ha="left",
+            va="baseline",
+            zorder=6,
+            path_effects=[patheffects.withStroke(linewidth=3, foreground=_BG)],
         )
     axes.set_xlim(grid.min_lon, grid.max_lon)
     axes.set_ylim(grid.min_lat, grid.max_lat)
@@ -593,11 +709,23 @@ def _write_png(
         else f"中心 {(grid.min_lat + grid.max_lat) / 2:.4f}, "
         f"{(grid.min_lon + grid.max_lon) / 2:.4f}"
     )
+    footer_left, footer_right = _footer_lines(footer, attribution)
     figure.text(
-        0.05, 0.025, f"{footer} / 出典: {attribution}", color=_SUBTEXT, fontsize=9
+        60 / CARD_WIDTH,
+        1 - 596 / CARD_HEIGHT,
+        footer_left,
+        color=_SUBTEXT,
+        fontsize=11,
+        va="baseline",
     )
     figure.text(
-        0.95, 0.025, f"WRGD {VIEWER_URL}", color=_SUBTEXT, fontsize=9, ha="right"
+        1140 / CARD_WIDTH,
+        1 - 618 / CARD_HEIGHT,
+        footer_right,
+        color=_SUBTEXT,
+        fontsize=11,
+        ha="right",
+        va="baseline",
     )
     figure.savefig(path, facecolor=_BG)
     plt.close(figure)

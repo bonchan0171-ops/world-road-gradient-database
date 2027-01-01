@@ -137,3 +137,37 @@ def test_demo_terrain_card(tmp_path: Path) -> None:
     result = run_demo(tmp_path / "demo", terrain_card_path=terrain)
     assert result.terrain_card_path == terrain
     assert terrain.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_footer_two_lines_with_long_attribution() -> None:
+    """長い出典URLでもフッターは2行に分かれ、同じ行で重ならない。"""
+    svg = build_terrain_card_svg(
+        _segment(),
+        "テスト峠",
+        demo_elevation,
+        attribution=(
+            "国土地理院（標高タイル） "
+            "https://maps.gsi.go.jp/development/demtile.html"
+        ),
+    )
+    assert svg.count('class="footer"') == 2
+    assert 'y="596"' in svg and 'y="618"' in svg
+    # URLはスキームを省いて短く表示する。
+    assert "maps.gsi.go.jp/development/demtile.html" in svg
+    assert "https://maps.gsi.go.jp" not in svg
+    assert "WRGD bonchan0171-ops.github.io" in svg
+
+
+def test_marker_label_merged_when_goal_is_highest() -> None:
+    """ゴールが一番高い所と同じ地点ならラベルを1つにまとめる。"""
+    coordinates = [(35.0 + 0.01 * i, 138.0 + 0.01 * i) for i in range(11)]
+    elevations = [100.0 + 50.0 * i for i in range(11)]
+    segment = RoadSegment(
+        coordinates=coordinates,
+        elevations=elevations,
+        distances=[1500.0] * 10,
+        gradients=[3.3] * 10,
+    )
+    svg = build_terrain_card_svg(segment, "登り峠", demo_elevation)
+    assert "ゴール・一番高い所 600 m" in svg
+    assert svg.count('class="marker-label"') == 2

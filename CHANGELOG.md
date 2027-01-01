@@ -7,6 +7,22 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.23.1 - 2027-01-01
+
+### Fixed
+
+- Terrain card text overlap: the footer is now two lines (source line
+  left-aligned, WRGD viewer URL right-aligned on the next line, URL
+  schemes omitted) so a long attribution URL no longer collides with
+  the WRGD URL. Marker labels that share a point (e.g. goal = highest
+  point) are merged into one label, and label placement avoids other
+  labels and markers. The right-panel legend spacing was tightened so
+  it stays inside the panel. Applied to the SVG/PNG cards and the
+  browser viewer; the README sample cards (Mt. Fuji Subaru Line,
+  Mt. Takao, Hakuba Happo-One) were regenerated.
+
+---
+
 ## v1.23.0 - 2027-01-01
 
 ### Added
