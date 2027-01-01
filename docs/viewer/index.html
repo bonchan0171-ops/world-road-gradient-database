@@ -32,7 +32,10 @@ small { color: #555; }
 <header>
 <h1>WRGD GPX Gradient Viewer</h1>
 <p>Drop a GPX file to see its gradient-colored route, elevation profile,
-climbs, and corners (for motorcycle riders: how many corners, hairpins,
+climbs (with a playful comparison to famous Tour de France climbs —
+"this hill is about 50% scale of Alpe d'Huez"; the famous-climb
+figures are approximate values from public sources), and corners
+(for motorcycle riders: how many corners, hairpins,
 and how winding the road is). Switch the mode to 山 (hike) for a
 mountain record: summit check, steep sections, and a course-time
 estimate for hikers, to スキー/スノボ (ski/snowboard) for a run
@@ -414,12 +417,65 @@ function detectClimbs(cumulative, elevations, gradients) {
     const category = score >= 100 ? "HC" : score >= 60 ? "Cat 1" :
       score >= 40 ? "Cat 2" : score >= 20 ? "Cat 3" :
       score >= 10 ? "Cat 4" : "uncategorized";
+    let totalAscent = 0;
+    for (let k = start; k < end; k++) {
+      totalAscent += Math.max(0, elevations[k + 1] - elevations[k]);
+    }
     climbs.push({
       startKm: cumulative[start] / 1000, distanceKm: distance / 1000,
-      gain, avg, max: Math.max(...gradients.slice(start, end)), category,
+      gain, totalAscent, avg,
+      max: Math.max(...gradients.slice(start, end)), category,
     });
   }
   return climbs;
+}
+
+// Python版 wrgd.tour_climbs と同じ有名峠データ（概略値）と計算方法。
+// 出典は同梱データ tour_climbs.json に記録（2027年1月確認）。
+const TOUR_CLIMBS = [
+  { name: "アルプ・デュエズ", short: "アルプ・デュエズ", km: 14.454, gain: 1121, avg: 7.9 },
+  { name: "モン・ヴァントゥ", short: "モン・ヴァントゥ", km: 21.8, gain: 1598, avg: 7.5 },
+  { name: "トゥールマレー", short: "トゥールマレー", km: 19.0, gain: 1404, avg: 7.4 },
+  { name: "ガリビエ", short: "ガリビエ", km: 18.1, gain: 1245, avg: 6.9 },
+  { name: "オービスク", short: "オービスク", km: 16.6, gain: 1190, avg: 7.2 },
+  { name: "クロワ・ド・フェール", short: "クロワ・ド・フェール", km: 30.0, gain: 1522, avg: 5.1 },
+  { name: "グラノン", short: "グラノン", km: 11.5, gain: 1053, avg: 9.2 },
+  { name: "プランシュ・デ・ベル・フィーユ", short: "プランシュ", km: 5.9, gain: 503, avg: 8.5 },
+];
+
+// 勾配の感じが近い峠と規模（距離比と獲得標高比の幾何平均×100）、
+// 形が一番近い峠（距離・獲得標高・平均勾配の対数比の二乗和が最小）。
+function compareTourClimb(climb) {
+  const gain = climb.totalAscent !== undefined ? climb.totalAscent : climb.gain;
+  const scaleOf = (f) => Math.sqrt((climb.distanceKm / f.km) * (gain / f.gain)) * 100;
+  const shapeOf = (f) => Math.sqrt(
+    Math.log(climb.distanceKm / f.km) ** 2 +
+    Math.log(gain / f.gain) ** 2 +
+    Math.log(climb.avg / f.avg) ** 2);
+  const gradientMatch = TOUR_CLIMBS.reduce((a, b) => {
+    const da = Math.abs(climb.avg - a.avg), db = Math.abs(climb.avg - b.avg);
+    if (db !== da) return db < da ? b : a;
+    return Math.abs(Math.log(scaleOf(b) / 100)) <
+      Math.abs(Math.log(scaleOf(a) / 100)) ? b : a;
+  });
+  const closest = TOUR_CLIMBS.reduce((a, b) => shapeOf(b) < shapeOf(a) ? b : a);
+  return { gradientMatch, scale: scaleOf(gradientMatch),
+    distanceRatio: climb.distanceKm / gradientMatch.km * 100,
+    gainRatio: gain / gradientMatch.gain * 100,
+    closest, closestScale: scaleOf(closest) };
+}
+
+function tourComparisonText(climb) {
+  const c = compareTourClimb(climb);
+  let text = "勾配の感じは" + c.gradientMatch.name + "に近い（平均" +
+    climb.avg.toFixed(1) + "% vs " + c.gradientMatch.avg.toFixed(1) +
+    "%）、規模は約" + Math.round(c.scale) + "%スケール（距離" +
+    Math.round(c.distanceRatio) + "%・獲得標高" + Math.round(c.gainRatio) + "%）";
+  if (c.closest.name !== c.gradientMatch.name) {
+    text += "。形が一番近いのは" + c.closest.name + "（約" +
+      Math.round(c.closestScale) + "%スケール）";
+  }
+  return text + "。";
 }
 
 // Python版 wrgd.analysis.detect_corners と同じ方法・しきい値。
@@ -1028,9 +1084,9 @@ function downloadShareCard() {
     if (categorized.length) {
       const best = categorized.reduce((a, b) =>
         (b.distanceKm * b.avg > a.distanceKm * a.avg ? b : a));
-      const label = best.category === "HC" ? "HC級" :
-        best.category.replace("Cat ", "") + "級";
-      badge = label + "の峠を制覇！";
+      const tour = compareTourClimb(best);
+      badge = tour.gradientMatch.short + "の約" +
+        Math.round(tour.scale) + "%スケール！";
     }
   }
   if (badge) {
@@ -1039,7 +1095,7 @@ function downloadShareCard() {
     ctx.roundRect(800, 48, 340, 64, 32);
     ctx.fill();
     ctx.fillStyle = "#10222e";
-    ctx.font = font(badge.length <= 11 ? 32 : 27, true);
+    ctx.font = font(badge.length <= 11 ? 32 : badge.length <= 15 ? 24 : 19, true);
     ctx.textAlign = "center";
     ctx.fillText(badge, 970, 91);
     ctx.textAlign = "left";
@@ -1685,7 +1741,7 @@ function render(name, points, source, controls) {
   } else {
   const table = document.createElement("table");
   const head = document.createElement("tr");
-  for (const label of ["Start (km)", "Length (km)", "Gain (m)", "Avg %", "Max %", "Category"]) {
+  for (const label of ["Start (km)", "Length (km)", "Gain (m)", "Avg %", "Max %", "Category", "ツール比較（目安）"]) {
     const th = document.createElement("th");
     th.textContent = label;
     head.appendChild(th);
@@ -1695,7 +1751,7 @@ function render(name, points, source, controls) {
     const row = document.createElement("tr");
     const cells = [climb.startKm.toFixed(2), climb.distanceKm.toFixed(2),
       Math.round(climb.gain), climb.avg.toFixed(1), climb.max.toFixed(1),
-      climb.category];
+      climb.category, tourComparisonText(climb)];
     for (const value of cells) {
       const td = document.createElement("td");
       td.textContent = value;
@@ -1704,6 +1760,10 @@ function render(name, points, source, controls) {
     table.appendChild(row);
   }
   stats.appendChild(table);
+  const tourNote = document.createElement("p");
+  tourNote.textContent = "ツール比較は楽しむための目安です。有名峠の数値は" +
+    "公開情報に基づく概略値で、規模は距離比と獲得標高比の幾何平均です。";
+  stats.appendChild(tourNote);
   }
   }
 

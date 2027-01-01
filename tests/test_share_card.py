@@ -53,7 +53,8 @@ def test_share_card_contains_key_numbers() -> None:
     assert "坂のキツさ 最大" in svg
     assert "コーナー" in svg
     assert "ヘアピン" in svg
-    assert "級の峠を制覇！" in svg
+    assert "級・目安）" in svg  # カテゴリは副題に
+    assert "%スケール！" in svg  # ツール比較バッジ
     assert "WRGD" in svg
     assert VIEWER_URL in svg
     # 鳥瞰図（標高で持ち上げた勾配色のリボン）が描かれている
