@@ -309,24 +309,34 @@ def _label_positions(
     markers: list[tuple[int, str, str]],
     points: list[tuple[float, float]],
 ) -> list[tuple[float, float]]:
-    """マーカーラベルの左端xとベースラインyを、重ならない位置に決める。
+    """マーカーラベルの左端xとベースラインyを決める。
 
-    候補はマーカーの右上・右下・左上・左下の順に試し、パネル内に
-    収まり、既に置いたラベルや他のマーカーに重ならないものを選ぶ。
+    点（マーカー）と文字はできるだけ近くに置く。文字同士の重なりと
+    パネル外へのはみ出しは避けるが、点と文字の重なりは許容する。
+    近い候補が文字同士で重なる場合だけ、少し離れた候補へ逃がす。
     """
     x0, y0, width, height = _MAP_RECT
     font_size = 21.0
     placed: list[tuple[float, float, float, float]] = []
-    marker_points = [points[index] for index, _, _ in markers]
     positions: list[tuple[float, float]] = []
     for index, label, _ in markers:
         x, y = points[index]
         label_width = _text_width(label, font_size)
         candidates = (
-            (x + 14, y - 10),
-            (x + 14, y + 28),
-            (x - 14 - label_width, y - 10),
-            (x - 14 - label_width, y + 28),
+            # 点のすぐ脇（右上・右下・左上・左下・真上・真下）。
+            (x + 10, y - 6),
+            (x + 10, y + 24),
+            (x - 10 - label_width, y - 6),
+            (x - 10 - label_width, y + 24),
+            (x - label_width / 2, y - 14),
+            (x - label_width / 2, y + 32),
+            # 文字同士が重なるときの逃がし先（少し離れる）。
+            (x + 14, y - 34),
+            (x + 14, y + 52),
+            (x - 14 - label_width, y - 34),
+            (x - 14 - label_width, y + 52),
+            (x - label_width / 2, y - 42),
+            (x - label_width / 2, y + 60),
         )
 
         def overlap_area(candidate: tuple[float, float]) -> float:
@@ -338,19 +348,18 @@ def _label_positions(
             area += max(0.0, box[2] - (x0 + width - 4)) * font_size
             area += max(0.0, y0 + 4 - box[1]) * label_width
             area += max(0.0, box[3] - (y0 + height - 4)) * label_width
+            # 文字同士の重なりだけを数える。点と文字の重なりは許容する。
             for other in placed:
                 overlap_x = min(box[2], other[2]) - max(box[0], other[0])
                 overlap_y = min(box[3], other[3]) - max(box[1], other[1])
                 if overlap_x > 0 and overlap_y > 0:
                     area += overlap_x * overlap_y
-            for marker_x, marker_y in marker_points:
-                if box[0] - 10 < marker_x < box[2] + 10 and (
-                    box[1] - 10 < marker_y < box[3] + 10
-                ):
-                    area += 400.0
             return area
 
-        chosen = min(candidates, key=overlap_area)
+        # 重なりが最小の候補のうち、点に一番近い（候補順が早い）ものを選ぶ。
+        chosen = min(
+            enumerate(candidates), key=lambda item: (overlap_area(item[1]), item[0])
+        )[1]
         placed.append(
             (chosen[0], chosen[1] - font_size, chosen[0] + label_width, chosen[1] + 6)
         )
@@ -591,7 +600,9 @@ def _write_png(
             label,
             (lons[index], lats[index]),
             color="white",
-            fontsize=11,
+            # SVG版の21pxに合わせる（100dpiでは約15.75pt）。
+            # 小さいと左置きラベルが点から離れて見える。
+            fontsize=15.75,
             fontweight="bold",
             xytext=(offset_x, offset_y),
             textcoords="offset points",

@@ -7,6 +7,18 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.23.2 - 2027-01-01
+
+### Changed
+
+- Terrain card marker labels now sit right next to their points
+  (start / goal / highest point). Only text-to-text overlap (and
+  overflowing the map panel) is avoided; a label may touch its own
+  marker. Applied to the SVG/PNG cards and the browser viewer; the
+  README sample cards were regenerated.
+
+---
+
 ## v1.23.1 - 2027-01-01
 
 ### Fixed
