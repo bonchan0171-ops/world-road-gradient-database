@@ -7,6 +7,36 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.22.0 - 2027-01-01
+
+### Added
+
+- Rally stage preview （ラリーコース下調べ, `wrgd rally`, plus a
+  matching browser-viewer picker with map, hairpin markers, and
+  elevation profile): five famous special stages — Rally Japan
+  Lake Mikawako （三河湖, 13.98 km power stage in 2026) and Nukata
+  （額田, 20.49 km), Rallye Monte-Carlo Col de Turini
+  （コル・ド・テュリニ, 23.45 km La Bollène-Vésubie/Moulinet in
+  2027), Rally Finland Ouninpohja （オウニンポーヤ, 32.98 km full
+  length in 2024; bundled line covers the central part), and Rally
+  Sweden Vargåsen （ヴァルゴーセン, 14.21 km in 2018; bundled line
+  covers the central part of the Colin's Crest road). For each
+  stage: distance (official and approximate line), cumulative
+  ascent/descent, elevation range, steepest hill (average over
+  about 300 m), gradient distribution, corner/hairpin counts with
+  left/right split and winding per km, an estimated crest count
+  (undulations that might make a car jump), and a toughness grade
+  S/A/B/C/D (score = winding×2 + ascent per km÷5 + steep share×20
+  + crests per km×4; an estimate, not an official difficulty).
+  Stage lines are approximate lines connecting main passing places
+  (public information) along OpenStreetMap roads
+  (© OpenStreetMap contributors, ODbL); no official course map is
+  reproduced. Elevation profiles were sampled about every 100 m
+  from the GSI elevation tiles in Japan （出典：国土地理院） and
+  Copernicus DEM GLO-30 (ESA) elsewhere, and are estimates that
+  differ from the actual competitive route and official figures.
+  In Python: `wrgd.rally` (`load_stages` / `analyze_stage`).
+
 ## v1.21.0 - 2027-01-01
 
 ### Added
