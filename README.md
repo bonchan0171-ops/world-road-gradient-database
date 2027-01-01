@@ -108,15 +108,8 @@ WRGD currently supports:
   an estimated rock wall (height, angle, slab / near-vertical /
   overhang-like guide, Tokyo Tower conversion) — an estimate that
   does not guarantee the actual wall angle, climbability, or safety
-- Tour de France climb comparison （ツール比較）: each detected climb
-  is compared with eight famous Tour climbs (Alpe d'Huez, Mont
-  Ventoux, Tourmalet, Galibier, Aubisque, Croix de Fer, Granon,
-  Planche des Belles Filles) — "the gradient feels like Alpe d'Huez,
-  at about 50% scale" — in the CLI report, the browser viewer, and
-  the share-card badge
 - Share-card image of your result (distance, ascent, corners, hairpins,
-  Tour-comparison badge, bird's-eye view of the route) to post on
-  social media
+  climb badge, bird's-eye view of the route) to post on social media
 - Terrain-card image （地形図カード): a hillshade-style terrain map
   around the route with contours, the gradient-colored route, legend,
   scale bar, north arrow and source attribution (SVG/PNG; location
@@ -136,11 +129,6 @@ WRGD currently supports:
   Tour-de-France-style category guide for 箱根駅伝、ニューイヤー駅伝、
   出雲駅伝、全日本大学駅伝、全国高校駅伝（男子・女子）, plus a
   Hakone 5th-section （山登り） time simulator from your flat pace
-- Rally stage preview (`wrgd rally`): famous WRC-style special stages
-  （ラリージャパン三河湖・額田、モンテカルロのコル・ド・テュリニ、
-  フィンランドのオウニンポーヤ、スウェーデンのヴァルゴーセン） with
-  gradient, corner/hairpin counts, crest (jump-like undulation)
-  estimates, and a playful toughness grade (S/A/B/C/D)
 - DEM (GeoTIFF) loading
 - Elevation lookup from latitude and longitude
 - Haversine distance calculation
@@ -201,33 +189,6 @@ The report includes detected climbs with Tour de France-style categories
 `score = length (km) × average gradient (%)`
 (HC ≥ 100, Cat 1 ≥ 60, Cat 2 ≥ 40, Cat 3 ≥ 20, Cat 4 ≥ 10).
 In Python: `from wrgd.analysis import detect_climbs`.
-
-Each detected climb also gets a playful Tour de France comparison
-（ツール比較）: which famous climb its gradient feels like, and at
-what scale. Eight famous climbs are bundled — アルプ・デュエズ
-(Alpe d'Huez, 14.5 km / +1121 m / avg 7.9 %), モン・ヴァントゥ
-(Mont Ventoux from Bédoin, 21.8 km / +1598 m / 7.5 %),
-トゥールマレー (Tourmalet from Luz-Saint-Sauveur, 19.0 km /
-+1404 m / 7.4 %), ガリビエ (Galibier from Valloire, 18.1 km /
-+1245 m / 6.9 %), オービスク (Aubisque from Laruns, 16.6 km /
-+1190 m / 7.2 %), クロワ・ド・フェール (Croix de Fer from
-Saint-Jean-de-Maurienne, 30.0 km / +1522 m / 5.1 %), グラノン
-(Granon from Saint-Chaffrey, 11.5 km / +1053 m / 9.2 %), and
-プランシュ・デ・ベル・フィーユ (Planche des Belles Filles from
-Plancher-les-Mines, 5.9 km / +503 m / 8.5 %). The famous-climb
-figures are approximate values from public sources (checked
-2027-01; each climb's source is recorded in the bundled
-`tour_climbs.json`), and they vary with where the climb is taken to
-start and finish. The comparison picks the famous climb whose
-average gradient is closest ("the gradient feels like …"), reports
-the scale as the geometric mean of the distance ratio and the
-ascent ratio ("about 50 % scale"), and also names the famous climb
-whose overall shape (distance, ascent, and average gradient) is
-closest. It is a guide for fun, not an official category or
-difficulty rating. The browser viewer shows the same comparison in
-the climbs table, and the share card carries it as a badge
-("アルプ・デュエズの約50%スケール！").
-In Python: `from wrgd.tour_climbs import compare_climb, load_famous_climbs`.
 
 Motorcycle riders care about corners, so the report also counts them:
 how many corners the road has, how many are tight hairpins, the
@@ -499,38 +460,6 @@ wrgd ekiden --race hakone --section 5区
 wrgd ekiden --pace 4:30              # simulate Hakone 5th section
 ```
 
-Rally fan? Preview famous special stages （ラリーコース下調べ）:
-pick a stage in the browser viewer, or from the CLI, and WRGD shows
-the distance, cumulative ascent/descent, the steepest hill (average
-over about 300 m), the gradient distribution, corner and hairpin
-counts with winding per km, an estimated crest count (undulations
-that might make a car jump), and a toughness grade (S/A/B/C/D from
-corners, climbing, steep share and crests — an estimate, not an
-official difficulty), with the stage line on the map (hairpins
-marked), and an elevation profile. Bundled stages: ラリージャパン
-三河湖 (13.98 km, 2026 power stage) and 額田 (20.49 km),
-ラリー・モンテカルロ コル・ド・テュリニ (23.45 km, 2027
-La Bollène-Vésubie/Moulinet), ラリー・フィンランド
-オウニンポーヤ (32.98 km full length in 2024; the bundled line
-covers the central part through the village and the Hämepohja
-junction), and ラリー・スウェーデン ヴァルゴーセン (14.21 km in
-2018; the bundled line covers the central part of the road with
-Colin's Crest). Stage lines are approximate lines built by
-connecting main passing places (public information) along
-OpenStreetMap roads (© OpenStreetMap contributors, ODbL); no
-official course map is reproduced. Elevation profiles were sampled
-about every 100 m from the GSI elevation tiles in Japan
-（出典：国土地理院） and Copernicus DEM GLO-30 (ESA) elsewhere.
-**The lines and elevations are approximate estimates and differ
-from the actual competitive route and official elevation figures.**
-Official stage distances are from each rally's public information
-(checked January 2027) and course layouts change by year.
-
-```bash
-wrgd rally                           # list stages with grades
-wrgd rally --stage turini            # Col de Turini hills & corners
-```
-
 Want to show off the ride? Make a share card: one picture whose hero is
 a bird's-eye view of the route — the winding shape lifted by its
 elevation into a ribbon, colored by how steep each part is, with start,
@@ -560,6 +489,25 @@ official topographic map. In Python:
 wrgd analyze --route ride.gpx --dem gsi --terrain-card terrain.png
 wrgd demo --terrain-card terrain.png   # synthetic terrain, no files needed
 ```
+
+Terrain-card samples from real places (route lines are rough lines
+drawn along OpenStreetMap roads/trails/pistes, © OpenStreetMap
+contributors (ODbL); elevations from GSI elevation tiles
+（国土地理院）; values are estimates, not official figures):
+
+![Terrain card: Mt. Fuji Subaru Line](docs/assets/terrain-card-fuji.svg)
+
+*Road bike / climb: 富士スバルライン (Mt. Fuji Subaru Line, upper
+section), gradient-colored route over the volcano's flank.*
+
+![Terrain card: Mt. Takao](docs/assets/terrain-card-takao.svg)
+
+*Hiking: 高尾山 (Mt. Takao), station to summit.*
+
+![Terrain card: Hakuba Happo-One](docs/assets/terrain-card-happo.svg)
+
+*Ski/snowboard: 白馬八方尾根 (Hakuba Happo-One), パノラマ林道 course
+from the gelande preview data.*
 
 In hike mode the card becomes a mountain record instead: a
 "標高◯◯m 登頂！" (summit!) badge, distance, ascent, descent, highest
