@@ -561,6 +561,25 @@ wrgd analyze --route ride.gpx --dem gsi --terrain-card terrain.png
 wrgd demo --terrain-card terrain.png   # synthetic terrain, no files needed
 ```
 
+Terrain-card samples from real places (route lines are rough lines
+drawn along OpenStreetMap roads/trails/pistes, © OpenStreetMap
+contributors (ODbL); elevations from GSI elevation tiles
+（国土地理院）; values are estimates, not official figures):
+
+![Terrain card: Mt. Fuji Subaru Line](docs/assets/terrain-card-fuji.svg)
+
+*Road bike / climb: 富士スバルライン (Mt. Fuji Subaru Line, upper
+section), gradient-colored route over the volcano's flank.*
+
+![Terrain card: Mt. Takao](docs/assets/terrain-card-takao.svg)
+
+*Hiking: 高尾山 (Mt. Takao), station to summit.*
+
+![Terrain card: Hakuba Happo-One](docs/assets/terrain-card-happo.svg)
+
+*Ski/snowboard: 白馬八方尾根 (Hakuba Happo-One), パノラマ林道 course
+from the gelande preview data.*
+
 In hike mode the card becomes a mountain record instead: a
 "標高◯◯m 登頂！" (summit!) badge, distance, ascent, descent, highest
 point, steepest section, and the course-time estimate. In
