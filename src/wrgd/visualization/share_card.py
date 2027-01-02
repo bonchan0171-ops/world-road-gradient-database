@@ -87,13 +87,20 @@ def _climb_badge(segment: RoadSegment) -> str | None:
     return str(compare_climb(best).badge)
 
 
+def _text_width_units(text: str) -> float:
+    """文字幅の概算（全角=1、半角=0.55）を返す。"""
+    return sum(1.0 if ord(char) > 0xFF else 0.55 for char in text)
+
+
 def _badge_font_size(badge: str) -> int:
-    """バッジ文言の長さに応じた文字サイズを返す。"""
-    if len(badge) <= 11:
-        return 32
-    if len(badge) <= 15:
-        return 24
-    return 19
+    """バッジ文言がピル（幅340px）に収まる文字サイズを返す。
+
+    長い峠名（例: 「クロワ・ド・フェールの約33%スケール！」）でも
+    左右が欠けないよう、概算幅から逆算する。左右の余白として
+    24px分を引いた316px以内に収める。
+    """
+    units = _text_width_units(badge) or 1.0
+    return max(14, min(32, int(316 / units)))
 
 
 def _climb_category_label(segment: RoadSegment) -> str | None:
@@ -217,17 +224,78 @@ class _BirdProjection:
         return dx / length, dy / length
 
 
-def _marker(x: float, y: float, label: str, fill: str) -> str:
-    """鳥瞰図上の地点マーカー（丸＋ラベル）を返す。"""
+_MARKER_FONT_SIZE = 24.0
+
+
+def _marker_label_positions(
+    markers: list[tuple[float, float, str]],
+) -> list[tuple[float, float]]:
+    """マーカーラベルの左端xとベースラインyを決める。
+
+    点（マーカー）と文字はできるだけ近くに置く。文字同士の重なりと
+    パネル外へのはみ出しは避けるが、点と文字の重なりは許容する
+    （地形図カードと同じ方針）。
+    """
     panel_x, panel_y, panel_w, panel_h = _PANEL_RECT
-    # ラベルがパネルからはみ出さないよう左右・上下を調整する。
-    anchor = "end" if x > panel_x + panel_w - 230 else "start"
-    label_x = x - 14 if anchor == "end" else x + 14
-    label_y = min(max(y + 8, panel_y + 34), panel_y + panel_h - 14)
+    font_size = _MARKER_FONT_SIZE
+    placed: list[tuple[float, float, float, float]] = []
+    positions: list[tuple[float, float]] = []
+    for x, y, label in markers:
+        label_width = _text_width_units(label) * font_size
+        candidates = (
+            # 点のすぐ脇（右上・右下・左上・左下・真上・真下）。
+            (x + 14, y - 4),
+            (x + 14, y + 28),
+            (x - 14 - label_width, y - 4),
+            (x - 14 - label_width, y + 28),
+            (x - label_width / 2, y - 16),
+            (x - label_width / 2, y + 36),
+            # 文字同士が重なるときの逃がし先（少し離れる）。
+            (x + 18, y - 36),
+            (x + 18, y + 56),
+            (x - 18 - label_width, y - 36),
+            (x - 18 - label_width, y + 56),
+            (x - label_width / 2, y - 44),
+            (x - label_width / 2, y + 64),
+        )
+
+        def overlap_area(candidate: tuple[float, float]) -> float:
+            left, baseline = candidate
+            box = (left, baseline - font_size, left + label_width, baseline + 6)
+            area = 0.0
+            # パネル外にはみ出す分を重なりとして数える。
+            area += max(0.0, panel_x + 4 - box[0]) * font_size
+            area += max(0.0, box[2] - (panel_x + panel_w - 4)) * font_size
+            area += max(0.0, panel_y + 4 - box[1]) * label_width
+            area += max(0.0, box[3] - (panel_y + panel_h - 4)) * label_width
+            # 文字同士の重なりだけを数える。点と文字の重なりは許容する。
+            for other in placed:
+                overlap_x = min(box[2], other[2]) - max(box[0], other[0])
+                overlap_y = min(box[3], other[3]) - max(box[1], other[1])
+                if overlap_x > 0 and overlap_y > 0:
+                    area += overlap_x * overlap_y
+            return area
+
+        # 重なりが最小の候補のうち、点に一番近い（候補順が早い）ものを選ぶ。
+        chosen = min(
+            enumerate(candidates), key=lambda item: (overlap_area(item[1]), item[0])
+        )[1]
+        placed.append(
+            (chosen[0], chosen[1] - font_size, chosen[0] + label_width, chosen[1] + 6)
+        )
+        positions.append(chosen)
+    return positions
+
+
+def _marker(
+    x: float, y: float, label: str, fill: str, label_pos: tuple[float, float]
+) -> str:
+    """鳥瞰図上の地点マーカー（丸＋ラベル）を返す。"""
+    label_x, label_y = label_pos
     # ラベルは縁取り用と本文用の2回描きで、線の上でも読めるようにする。
     label_attrs = (
-        f'x="{label_x:.1f}" y="{label_y:.1f}" font-size="24" '
-        f'font-weight="bold" text-anchor="{anchor}"'
+        f'class="marker-label" x="{label_x:.1f}" y="{label_y:.1f}" '
+        f'font-size="{_MARKER_FONT_SIZE:.0f}" font-weight="bold"'
     )
     return (
         f'<circle cx="{x:.1f}" cy="{y:.1f}" r="10" fill="{fill}" '
@@ -355,8 +423,10 @@ def _bird_view(
             f'r="{radius}" fill="none" stroke="{color}" stroke-width="3"/>'
         )
     highest_index = max(range(len(elevations)), key=lambda i: elevations[i])
-    # スタート・ゴール・一番高い所から地面への垂線とマーカー。
-    for index, label, fill in (
+    # スタート・ゴール・一番高い所のマーカー。同じ地点に重なるもの
+    # （ゴール＝一番高い所、周回コースのスタート＝ゴールなど）は
+    # ラベルを1つにまとめ、文字同士が重ならないようにする。
+    entries = (
         (0, "スタート", "#2ca02c"),
         (len(elevations) - 1, "ゴール", "#ffffff"),
         (
@@ -365,8 +435,24 @@ def _bird_view(
             f"{elevations[highest_index]:.0f} m",
             _ACCENT,
         ),
-    ):
+    )
+    # (代表点のindex, 投影座標, ラベル一覧, 色) のグループ。
+    merged: list[tuple[int, tuple[float, float], list[str], str]] = []
+    for index, label, fill in entries:
         x, y = projection.point(index, elevations[index])
+        for group_index, (rep_index, (gx, gy), labels, group_fill) in enumerate(merged):
+            # 同じ点か、投影上でほぼ重なる点は1つのマーカーにまとめる。
+            if rep_index == index or math.hypot(x - gx, y - gy) < 24:
+                labels.append(label)
+                merged[group_index] = (rep_index, (gx, gy), labels, group_fill)
+                break
+        else:
+            merged.append((index, (x, y), [label], fill))
+    markers = [(x, y, "・".join(labels)) for _, (x, y), labels, _ in merged]
+    label_positions = _marker_label_positions(markers)
+    for (index, (x, y), _labels, fill), (_mx, _my, label), label_pos in zip(
+        merged, markers, label_positions
+    ):
         gx, gy = projection.ground_point(index)
         parts.append(
             f'<line class="bird-drop" x1="{x:.1f}" y1="{y:.1f}" '
@@ -374,7 +460,7 @@ def _bird_view(
             f'stroke="rgba(255,255,255,0.45)" stroke-width="2" '
             f'stroke-dasharray="4 4"/>'
         )
-        parts.append(_marker(x, y, label, fill))
+        parts.append(_marker(x, y, label, fill, label_pos))
     return "\n".join(parts), projection.exaggeration
 
 

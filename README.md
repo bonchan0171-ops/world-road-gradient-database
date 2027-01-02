@@ -123,7 +123,10 @@ WRGD currently supports:
   can be hidden)
 - Automatic DEM download with `--dem auto` (Copernicus DEM GLO-30),
   or `--dem gsi` for Japan (GSI elevation tiles, about 1 m)
-- Browser GPX gradient viewer (no install, drag & drop)
+- Browser GPX gradient viewer (no install, drag & drop), with a
+  rotatable 3D view of the route （回せる3D表示: drag to rotate,
+  wheel/pinch to zoom; Canvas 2D, no extra library, height
+  exaggeration shown on the page)
 - Google Maps Timeline import (`wrgd timeline`): past routes as a
   heatmap-style overlay, period filtering, totals without place
   names or coordinates; processed locally only
@@ -541,6 +544,15 @@ distance, how high you climbed, the steepest gradient, corner and
 hairpin counts, and a badge for the climb category you conquered.
 Ready to post on X or anywhere else. The browser
 viewer downloads it as a PNG; from the CLI, add `--share-card card.svg`.
+In the browser viewer you can also spin the route freely in the
+rotatable 3D view （回せる3D表示） after loading a GPX file: drag with
+the mouse or a finger to rotate, use the wheel or a pinch to zoom,
+double-click (or the reset button) to return to the initial angle, or
+let it auto-rotate. The route is lifted by its elevation into a
+gradient-colored ribbon over a plain ground grid (not the terrain
+itself); the height exaggeration factor is shown on the page. It is
+drawn locally with Canvas 2D — no extra library and no data leaves
+the browser.
 Want the terrain itself? Make a terrain card （地形図カード）: a
 hillshade-style map of the land around the route — hypsometric tint,
 shading from a north-west light, contour lines — with the

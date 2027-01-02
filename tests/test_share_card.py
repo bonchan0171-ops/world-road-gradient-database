@@ -153,3 +153,54 @@ def test_share_card_marks_hairpin_corners() -> None:
     )
     svg = build_share_card_svg(segment, "折り返し")
     assert 'class="corner-marker"' in svg
+
+
+def _climbing_segment() -> RoadSegment:
+    """ゴールが一番高い所になる登りっぱなしのルート。"""
+    coordinates = [(35.0 + 0.001 * i, 137.0 + 0.0005 * i) for i in range(21)]
+    elevations = [100.0 + 25.0 * i for i in range(21)]
+    return RoadSegment(
+        coordinates=coordinates,
+        elevations=elevations,
+        distances=[125.0] * 20,
+        gradients=[20.0] * 20,
+    )
+
+
+def test_share_card_merges_goal_and_highest_labels() -> None:
+    """ゴール＝一番高い所ならラベルは1つにまとまる。"""
+    svg = build_share_card_svg(_climbing_segment(), "登りっぱなし")
+    assert "ゴール・一番高い所 600 m" in svg
+    # マーカーラベルはスタートと統合ラベルの2つだけ（縁取り含め2倍）。
+    assert svg.count('class="marker-label"') == 4
+
+
+def test_share_card_merges_start_and_goal_on_loop() -> None:
+    """周回コースではスタート・ゴールが1つにまとまる。"""
+    coordinates = [
+        (
+            35.0 + 0.01 * math.sin(2 * math.pi * i / 40),
+            137.0 + 0.01 * math.cos(2 * math.pi * i / 40),
+        )
+        for i in range(41)
+    ]
+    elevations = [100.0 + 50.0 * math.sin(math.pi * i / 40) for i in range(41)]
+    segment = RoadSegment(
+        coordinates=coordinates,
+        elevations=elevations,
+        distances=[160.0] * 40,
+        gradients=[0.0] * 40,
+    )
+    svg = build_share_card_svg(segment, "周回")
+    assert "スタート・ゴール" in svg
+
+
+def test_share_card_badge_font_fits_pill() -> None:
+    """長い峠名のバッジでも文字がピル幅に収まるサイズになる。"""
+    from wrgd.visualization.share_card import _badge_font_size, _text_width_units
+
+    badge = "クロワ・ド・フェールの約33%スケール！"
+    size = _badge_font_size(badge)
+    assert _text_width_units(badge) * size <= 316
+    # 短いバッジは最大サイズのまま。
+    assert _badge_font_size("標高599m 登頂！") == 32

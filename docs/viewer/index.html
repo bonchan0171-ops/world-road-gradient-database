@@ -23,6 +23,12 @@ th { background: #f6f8fa; }
 small { color: #555; }
 #mode { margin: 16px 0 0; font-size: 16px; }
 #mode label { margin-right: 18px; cursor: pointer; }
+#view3d { display: none; margin-top: 16px; }
+#view3d-canvas { width: 100%; height: 420px; display: block; border-radius: 12px;
+  background: #10222e; touch-action: none; cursor: grab; }
+#view3d-canvas:active { cursor: grabbing; }
+#view3d button { padding: 8px 16px; font-size: 15px; border: 0; border-radius: 8px;
+  background: #10222e; color: #fff; cursor: pointer; margin-right: 8px; }
 #share, #terrain { display: none; margin-top: 16px; padding: 12px 20px; font-size: 16px;
   border: 0; border-radius: 10px; background: #10222e; color: #fff;
   cursor: pointer; }
@@ -48,7 +54,9 @@ distance and a detour ratio per leg (an estimate, not official
 results or lap analysis), or to クライミング (climbing) for a
 rock-climbing record: the approach walk and an estimated wall
 height and angle (an estimate that does not guarantee the actual
-wall angle, climbability, or safety). You can also download a share-card image
+wall angle, climbability, or safety). After loading a GPX file you can also spin the route in a rotatable
+3D view (drag to rotate, wheel/pinch to zoom; drawn locally with
+Canvas 2D, no extra library). You can also download a share-card image
 (PNG) of the result — a bird's-eye view of the route lifted by its
 elevation and colored by gradient, so the corners and the ups and
 downs show in one picture — to post on social media. Everything runs in your browser; the file
@@ -178,6 +186,14 @@ GPXに記録された標高から計算します）。ふりかえりカード�
 <span style="background:#d62728"></span>&ge;9%</p>
 <svg id="profile" viewBox="0 0 1000 300" role="img"
   aria-label="Elevation profile"></svg>
+<div id="view3d">
+<h3>回せる3D表示</h3>
+<p>ドラッグ（マウス／指）で回転、ホイール／ピンチで拡大縮小できます。
+線の色は坂のキツさ（緑→黄→橙→赤）です。<span id="view3d-note"></span></p>
+<canvas id="view3d-canvas" aria-label="回転できる3Dルート表示"></canvas>
+<p><button id="view3d-reset" type="button">向きをリセット</button>
+<button id="view3d-spin" type="button">自動で回す</button></p>
+</div>
 <button id="share" type="button">シェアカード画像をダウンロード（PNG）</button>
 <button id="terrain" type="button">地形図カード画像をダウンロード（PNG）</button>
 <label id="terrain-hide-label" style="display:none"><input id="terrain-hide" type="checkbox"/> 地形図カードで場所を伏せる（地名・座標を入れない）</label>
@@ -1095,7 +1111,13 @@ function downloadShareCard() {
     ctx.roundRect(800, 48, 340, 64, 32);
     ctx.fill();
     ctx.fillStyle = "#10222e";
-    ctx.font = font(badge.length <= 11 ? 32 : badge.length <= 15 ? 24 : 19, true);
+    // 長い峠名でもピル（幅340px）からはみ出さないよう実測で縮小する。
+    let badgeSize = 32;
+    ctx.font = font(badgeSize, true);
+    while (badgeSize > 14 && ctx.measureText(badge).width > 316) {
+      badgeSize -= 1;
+      ctx.font = font(badgeSize, true);
+    }
     ctx.textAlign = "center";
     ctx.fillText(badge, 970, 91);
     ctx.textAlign = "left";
@@ -1240,9 +1262,30 @@ function downloadShareCard() {
     ctx.arc(cx, cy, corner.category === "hairpin" ? 9 : 7, 0, Math.PI * 2);
     ctx.stroke();
   }
-  const marker = (index, label, fill) => {
-    const [mx, my] = topPoints[index];
-    const [gx, gy] = groundPoints[index];
+  // スタート・ゴール・一番高い所のマーカー。同じ地点に重なるもの
+  // （ゴール＝一番高い所、周回コースのスタート＝ゴールなど）は
+  // ラベルを1つにまとめ、文字同士が重ならないよう配置する。
+  const highestIndex = d.elevations.indexOf(Math.max(...d.elevations));
+  const markerEntries = [
+    [0, "スタート", "#2ca02c"],
+    [topPoints.length - 1, "ゴール", "#ffffff"],
+    [highestIndex,
+      (hikeMode && hike.summitReached ? "山頂 " : "一番高い所 ") +
+        Math.round(d.elevations[highestIndex]) + " m", "#ffb454"],
+  ];
+  const mergedMarkers = [];
+  for (const [index, label, fill] of markerEntries) {
+    const [x, y] = topPoints[index];
+    const group = mergedMarkers.find((g) =>
+      g.index === index || Math.hypot(x - g.x, y - g.y) < 24);
+    if (group) group.labels.push(label);
+    else mergedMarkers.push({ index, x, y, labels: [label], fill });
+  }
+  const placedLabels = [];
+  for (const group of mergedMarkers) {
+    const label = group.labels.join("・");
+    const [mx, my] = [group.x, group.y];
+    const [gx, gy] = groundPoints[group.index];
     ctx.strokeStyle = "rgba(255,255,255,0.45)";
     ctx.lineWidth = 2;
     ctx.setLineDash([4, 4]);
@@ -1251,33 +1294,52 @@ function downloadShareCard() {
     ctx.lineTo(gx, gy);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = fill;
+    ctx.fillStyle = group.fill;
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(mx, my, 10, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    const anchorEnd = mx > panel.x + panel.w - 230;
-    const labelX = anchorEnd ? mx - 14 : mx + 14;
-    const labelY = Math.min(Math.max(my + 8, panel.y + 34),
-      panel.y + panel.h - 14);
+    // 点のすぐ脇を優先し、文字同士の重なりとパネル外だけ避ける。
     ctx.font = font(24, true);
-    ctx.textAlign = anchorEnd ? "right" : "left";
+    const labelWidth = ctx.measureText(label).width;
+    const candidates = [
+      [mx + 14, my - 4], [mx + 14, my + 28],
+      [mx - 14 - labelWidth, my - 4], [mx - 14 - labelWidth, my + 28],
+      [mx - labelWidth / 2, my - 16], [mx - labelWidth / 2, my + 36],
+      [mx + 18, my - 36], [mx + 18, my + 56],
+      [mx - 18 - labelWidth, my - 36], [mx - 18 - labelWidth, my + 56],
+      [mx - labelWidth / 2, my - 44], [mx - labelWidth / 2, my + 64],
+    ];
+    const overlapArea = ([left, baseline]) => {
+      const box = [left, baseline - 24, left + labelWidth, baseline + 6];
+      let area = Math.max(0, panel.x + 4 - box[0]) * 24 +
+        Math.max(0, box[2] - (panel.x + panel.w - 4)) * 24 +
+        Math.max(0, panel.y + 4 - box[1]) * labelWidth +
+        Math.max(0, box[3] - (panel.y + panel.h - 4)) * labelWidth;
+      for (const other of placedLabels) {
+        const ox = Math.min(box[2], other[2]) - Math.max(box[0], other[0]);
+        const oy = Math.min(box[3], other[3]) - Math.max(box[1], other[1]);
+        if (ox > 0 && oy > 0) area += ox * oy;
+      }
+      return area;
+    };
+    let chosen = candidates[0], chosenArea = Infinity;
+    for (const candidate of candidates) {
+      const area = overlapArea(candidate);
+      if (area < chosenArea) { chosenArea = area; chosen = candidate; }
+    }
+    placedLabels.push(
+      [chosen[0], chosen[1] - 24, chosen[0] + labelWidth, chosen[1] + 6]);
+    ctx.textAlign = "left";
     ctx.strokeStyle = "#10222e";
     ctx.lineWidth = 5;
     ctx.lineJoin = "round";
-    ctx.strokeText(label, labelX, labelY);
+    ctx.strokeText(label, chosen[0], chosen[1]);
     ctx.fillStyle = "#ffffff";
-    ctx.fillText(label, labelX, labelY);
-    ctx.textAlign = "left";
-  };
-  const highestIndex = d.elevations.indexOf(Math.max(...d.elevations));
-  marker(0, "スタート", "#2ca02c");
-  marker(topPoints.length - 1, "ゴール", "#ffffff");
-  marker(highestIndex,
-    (hikeMode && hike.summitReached ? "山頂 " : "一番高い所 ") +
-      Math.round(d.elevations[highestIndex]) + " m", "#ffb454");
+    ctx.fillText(label, chosen[0], chosen[1]);
+  }
   // 線の色の凡例と高さの強調の注記（パネル下の1行）。
   ctx.fillStyle = "#b8cdd8";
   ctx.font = font(23);
@@ -1401,6 +1463,308 @@ function downloadShareCard() {
   }, "image/png");
 }
 document.getElementById("share").addEventListener("click", downloadShareCard);
+// 回せる3D表示: GPX読み込み後にルートを自由に回転して見られる。
+// 外部ライブラリを使わずCanvas 2Dで自前描画する（GitHub Pagesで
+// そのまま動く）。ルートは標高で持ち上げたリボンの壁＋勾配色の線で
+// 描き、地面には薄いグリッドを敷く。高さは見やすさのため強調し、
+// 倍率を表示する。データはブラウザ内だけで処理し外部送信しない。
+const view3dState = {
+  points: null, // {x: 東m, y: 北m, z: 強調済み高さm, gradient}
+  yaw: -0.6, // 水平回転（ラジアン）
+  tilt: 0.95, // 真上（0）から横（π/2）への傾き
+  zoom: 1,
+  exaggeration: 1,
+  spinning: false,
+  spinTimer: null,
+};
+const VIEW3D_DEFAULT = { yaw: -0.6, tilt: 0.95, zoom: 1 };
+
+function setupView3d(data) {
+  const points = data.points;
+  if (!points || points.length < 2) return;
+  const meanLat = points.reduce((sum, p) => sum + p.lat, 0) / points.length;
+  const meanLon = points.reduce((sum, p) => sum + p.lon, 0) / points.length;
+  const lonMeters = 111320 * Math.cos(meanLat * Math.PI / 180);
+  const east = points.map((p) => (p.lon - meanLon) * lonMeters);
+  const north = points.map((p) => (p.lat - meanLat) * 111320);
+  const minElevation = Math.min(...data.elevations);
+  const spanH = Math.max(
+    Math.max(...east) - Math.min(...east),
+    Math.max(...north) - Math.min(...north), 1);
+  const spanZ = Math.max(...data.elevations) - minElevation;
+  // 高さの強調: 持ち上げた高さが横幅の約35%になる倍率（1〜12倍）。
+  const exaggeration = spanZ > 0 ?
+    Math.min(Math.max(0.35 * spanH / spanZ, 1), 12) : 1;
+  // 点が多い記録でも描画が重くならないよう間引く（最大1500点）。
+  const stride = Math.max(1, Math.ceil(points.length / 1500));
+  const indexes = [];
+  for (let i = 0; i < points.length; i += stride) indexes.push(i);
+  if (indexes[indexes.length - 1] !== points.length - 1) {
+    indexes.push(points.length - 1);
+  }
+  view3dState.points = indexes.map((i) => ({
+    x: east[i], y: north[i],
+    z: (data.elevations[i] - minElevation) * exaggeration,
+    elevation: data.elevations[i],
+    gradient: data.gradients[Math.min(i, data.gradients.length - 1)] || 0,
+    index: i,
+  }));
+  view3dState.exaggeration = exaggeration;
+  view3dState.bounds = {
+    minX: Math.min(...east), maxX: Math.max(...east),
+    minY: Math.min(...north), maxY: Math.max(...north),
+  };
+  Object.assign(view3dState, VIEW3D_DEFAULT);
+  document.getElementById("view3d").style.display = "block";
+  document.getElementById("view3d-note").textContent = exaggeration >= 1.5 ?
+    "高さは約" + Math.round(exaggeration) + "倍に強調しています。" : "";
+  drawView3d();
+}
+
+// 3D座標（東x・北y・上z）を画面座標へ投影する（平行投影）。
+// 戻り値 [画面x, 画面y, 奥行き]。奥行きが大きいほど手前。
+function projectView3d(x, y, z, scale, centerX, centerY) {
+  const cosYaw = Math.cos(view3dState.yaw), sinYaw = Math.sin(view3dState.yaw);
+  const xr = x * cosYaw - y * sinYaw;
+  const yr = x * sinYaw + y * cosYaw;
+  const cosTilt = Math.cos(view3dState.tilt), sinTilt = Math.sin(view3dState.tilt);
+  return [
+    centerX + xr * scale,
+    centerY + (-yr * cosTilt - z * sinTilt) * scale,
+    yr * sinTilt - z * cosTilt,
+  ];
+}
+
+function drawView3d() {
+  const state = view3dState;
+  if (!state.points) return;
+  const canvas = document.getElementById("view3d-canvas");
+  const dpr = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth || 960;
+  const height = canvas.clientHeight || 420;
+  if (canvas.width !== Math.round(width * dpr) ||
+      canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#10222e";
+  ctx.fillRect(0, 0, width, height);
+  // 画面に収まる倍率を、回転後の全点（地面含む）から決める。
+  const probe = [];
+  for (const p of state.points) {
+    probe.push(projectView3d(p.x, p.y, p.z, 1, 0, 0));
+    probe.push(projectView3d(p.x, p.y, 0, 1, 0, 0));
+  }
+  // 地面グリッドの四隅も収まるよう倍率計算に含める。
+  const gb = state.bounds;
+  const gPadX = (gb.maxX - gb.minX) * 0.08 + 10;
+  const gPadY = (gb.maxY - gb.minY) * 0.08 + 10;
+  for (const cx of [gb.minX - gPadX, gb.maxX + gPadX]) {
+    for (const cy of [gb.minY - gPadY, gb.maxY + gPadY]) {
+      probe.push(projectView3d(cx, cy, 0, 1, 0, 0));
+    }
+  }
+  const xs = probe.map((p) => p[0]), ys = probe.map((p) => p[1]);
+  const spanX = (Math.max(...xs) - Math.min(...xs)) || 1;
+  const spanY = (Math.max(...ys) - Math.min(...ys)) || 1;
+  const fit = Math.min((width - 80) / spanX, (height - 80) / spanY);
+  const scale = fit * state.zoom;
+  const centerX = width / 2 -
+    (Math.min(...xs) + Math.max(...xs)) / 2 * scale;
+  const centerY = height / 2 -
+    (Math.min(...ys) + Math.max(...ys)) / 2 * scale;
+  const project = (x, y, z) => projectView3d(x, y, z, scale, centerX, centerY);
+  // 地面グリッド（最低標高の面）。地形そのものではない目安の格子。
+  const b = state.bounds;
+  const padX = (b.maxX - b.minX) * 0.08 + 10;
+  const padY = (b.maxY - b.minY) * 0.08 + 10;
+  ctx.strokeStyle = "rgba(255,255,255,0.13)";
+  ctx.lineWidth = 1;
+  const gridSteps = 10;
+  for (let i = 0; i <= gridSteps; i++) {
+    const gx = b.minX - padX + (b.maxX - b.minX + padX * 2) * i / gridSteps;
+    const gy = b.minY - padY + (b.maxY - b.minY + padY * 2) * i / gridSteps;
+    const a1 = project(gx, b.minY - padY, 0), a2 = project(gx, b.maxY + padY, 0);
+    const c1 = project(b.minX - padX, gy, 0), c2 = project(b.maxX + padX, gy, 0);
+    ctx.beginPath(); ctx.moveTo(a1[0], a1[1]); ctx.lineTo(a2[0], a2[1]); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(c1[0], c1[1]); ctx.lineTo(c2[0], c2[1]); ctx.stroke();
+  }
+  const top = state.points.map((p) => project(p.x, p.y, p.z));
+  const ground = state.points.map((p) => project(p.x, p.y, 0));
+  // 地面への足跡を薄く描く。
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.lineWidth = 3;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ground.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+  ctx.stroke();
+  // 奥の区間から手前へ、壁（半透明）と上端の勾配色の線を描く。
+  const order = state.points.slice(0, -1).map((_, i) => i)
+    .sort((i, j) => (top[i][2] + top[i + 1][2]) - (top[j][2] + top[j + 1][2]));
+  for (const i of order) {
+    const color = gradientColor(state.points[i].gradient);
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.moveTo(top[i][0], top[i][1]);
+    ctx.lineTo(top[i + 1][0], top[i + 1][1]);
+    ctx.lineTo(ground[i + 1][0], ground[i + 1][1]);
+    ctx.lineTo(ground[i][0], ground[i][1]);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(top[i][0], top[i][1]);
+    ctx.lineTo(top[i + 1][0], top[i + 1][1]);
+    ctx.stroke();
+  }
+  // スタート・ゴール・一番高い所（重なるものはラベルを統合）。
+  const highestAt = state.points.reduce(
+    (best, p, i) => p.elevation > state.points[best].elevation ? i : best, 0);
+  const entries = [
+    [0, "スタート", "#2ca02c"],
+    [state.points.length - 1, "ゴール", "#ffffff"],
+    [highestAt, "一番高い所 " +
+      Math.round(state.points[highestAt].elevation) + " m", "#ffb454"],
+  ];
+  const merged = [];
+  for (const [at, label, fill] of entries) {
+    const group = merged.find((g) => g.at === at ||
+      Math.hypot(top[at][0] - top[g.at][0], top[at][1] - top[g.at][1]) < 24);
+    if (group) group.labels.push(label);
+    else merged.push({ at, labels: [label], fill });
+  }
+  ctx.font = "bold 15px 'Hiragino Sans', 'Noto Sans JP', sans-serif";
+  const placed = [];
+  for (const group of merged) {
+    const [mx, my] = top[group.at];
+    const [gx, gy] = ground[group.at];
+    ctx.strokeStyle = "rgba(255,255,255,0.45)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(gx, gy); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = group.fill;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(mx, my, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    const label = group.labels.join("・");
+    const labelWidth = ctx.measureText(label).width;
+    const candidates = [
+      [mx + 11, my - 4], [mx + 11, my + 20],
+      [mx - 11 - labelWidth, my - 4], [mx - 11 - labelWidth, my + 20],
+      [mx - labelWidth / 2, my - 14], [mx - labelWidth / 2, my + 30],
+    ];
+    let chosen = candidates[0], chosenArea = Infinity;
+    for (const [left, baseline] of candidates) {
+      const box = [left, baseline - 15, left + labelWidth, baseline + 4];
+      let area = Math.max(0, 4 - box[0]) * 15 +
+        Math.max(0, box[2] - (width - 4)) * 15 +
+        Math.max(0, 4 - box[1]) * labelWidth +
+        Math.max(0, box[3] - (height - 4)) * labelWidth;
+      for (const other of placed) {
+        const ox = Math.min(box[2], other[2]) - Math.max(box[0], other[0]);
+        const oy = Math.min(box[3], other[3]) - Math.max(box[1], other[1]);
+        if (ox > 0 && oy > 0) area += ox * oy;
+      }
+      if (area < chosenArea) { chosenArea = area; chosen = [left, baseline]; }
+    }
+    placed.push([chosen[0], chosen[1] - 15, chosen[0] + labelWidth, chosen[1] + 4]);
+    ctx.textAlign = "left";
+    ctx.strokeStyle = "#10222e";
+    ctx.lineWidth = 4;
+    ctx.lineJoin = "round";
+    ctx.strokeText(label, chosen[0], chosen[1]);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(label, chosen[0], chosen[1]);
+  }
+  // 北向きの矢印（回転に合わせて向きが変わる）。
+  const northTip = projectView3d(0, 1, 0, 1, 0, 0);
+  const northLen = Math.hypot(northTip[0], northTip[1]) || 1;
+  const ndx = northTip[0] / northLen, ndy = northTip[1] / northLen;
+  const arrowX = width - 48, arrowY = 44;
+  ctx.strokeStyle = "#b8cdd8";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(arrowX, arrowY);
+  ctx.lineTo(arrowX + ndx * 22, arrowY + ndy * 22);
+  ctx.stroke();
+  ctx.fillStyle = "#b8cdd8";
+  ctx.font = "15px 'Hiragino Sans', 'Noto Sans JP', sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("N", arrowX + ndx * 34, arrowY + ndy * 34 + 5);
+  ctx.textAlign = "left";
+}
+
+// ドラッグ回転・ホイール／ピンチ拡大縮小（Pointer Eventsで共通化）。
+(function initView3dControls() {
+  const canvas = document.getElementById("view3d-canvas");
+  const pointers = new Map();
+  let lastPinch = null;
+  canvas.addEventListener("pointerdown", (event) => {
+    canvas.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, [event.clientX, event.clientY]);
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    const [prevX, prevY] = pointers.get(event.pointerId);
+    pointers.set(event.pointerId, [event.clientX, event.clientY]);
+    if (pointers.size === 1) {
+      view3dState.yaw += (event.clientX - prevX) * 0.01;
+      view3dState.tilt = Math.min(1.45, Math.max(0.05,
+        view3dState.tilt + (event.clientY - prevY) * 0.01));
+      drawView3d();
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const pinch = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (lastPinch) {
+        view3dState.zoom = Math.min(8, Math.max(0.3,
+          view3dState.zoom * pinch / lastPinch));
+        drawView3d();
+      }
+      lastPinch = pinch;
+    }
+  });
+  const release = (event) => {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) lastPinch = null;
+  };
+  canvas.addEventListener("pointerup", release);
+  canvas.addEventListener("pointercancel", release);
+  canvas.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    view3dState.zoom = Math.min(8, Math.max(0.3,
+      view3dState.zoom * Math.exp(-event.deltaY * 0.0015)));
+    drawView3d();
+  }, { passive: false });
+  canvas.addEventListener("dblclick", () => {
+    Object.assign(view3dState, VIEW3D_DEFAULT);
+    drawView3d();
+  });
+  document.getElementById("view3d-reset").addEventListener("click", () => {
+    Object.assign(view3dState, VIEW3D_DEFAULT);
+    drawView3d();
+  });
+  const spinButton = document.getElementById("view3d-spin");
+  spinButton.addEventListener("click", () => {
+    view3dState.spinning = !view3dState.spinning;
+    spinButton.textContent = view3dState.spinning ? "回転を止める" : "自動で回す";
+    if (view3dState.spinning) {
+      view3dState.spinTimer = setInterval(() => {
+        view3dState.yaw += 0.02;
+        drawView3d();
+      }, 50);
+    } else {
+      clearInterval(view3dState.spinTimer);
+    }
+  });
+  window.addEventListener("resize", drawView3d);
+})();
+
 // 地形図カード（PNG）: ルート周辺の標高グリッドから陰影起伏図を作り、
 // ルート・凡例・縮尺・方位・出典を重ねる。Python版
 // wrgd.visualization.terrain_card と同じ要素・言い回し。
@@ -2082,6 +2446,7 @@ function render(name, points, source, controls) {
   lastRender = { name, points, source, controls };
   shareData = { name, totalKm, ascent, descent, cumulative, elevations,
     gradients, climbs, corners, points, controls };
+  setupView3d(shareData);
   document.getElementById("share").style.display = "block";
   document.getElementById("terrain").style.display = "block";
   document.getElementById("terrain-hide-label").style.display = "block";
