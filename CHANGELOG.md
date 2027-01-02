@@ -7,6 +7,34 @@ This project follows Semantic Versioning.
 
 ---
 
+## v1.24.0 - 2027-01-03
+
+### Added
+
+- Rotatable 3D view （回せる3D表示） in the browser viewer: after
+  loading a GPX file, drag (mouse/touch) to rotate the route freely,
+  wheel/pinch to zoom, double-click or the reset button to restore
+  the initial angle, and an auto-rotate toggle. The route is lifted
+  by its elevation into a gradient-colored ribbon (green → yellow →
+  orange → red) over a plain ground grid, with start / goal /
+  highest-point markers (labels merged when they share a point) and
+  a north arrow that follows the rotation. Height is exaggerated for
+  readability and the factor is shown on the page. Drawn locally with
+  Canvas 2D — no extra library, no data leaves the browser.
+
+### Fixed
+
+- Share-card text overlap: marker labels that share a point (goal =
+  highest point, start = goal on a loop, or points that nearly
+  coincide in the projection) are merged into one label, and label
+  placement keeps labels next to their points while avoiding
+  text-to-text overlap and panel overflow. The badge font size is
+  now derived from the estimated text width so long climb names
+  (e.g. 「クロワ・ド・フェールの約33%スケール！」) fit inside the
+  badge pill. Applied to the SVG card and the browser viewer's PNG.
+
+---
+
 ## v1.23.2 - 2027-01-01
 
 ### Changed
